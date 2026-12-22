@@ -246,3 +246,98 @@ test('a closed shop says so and takes no orders', async () => {
   assert.equal(m.prompts.length, 0);
   assert.match(texts()[0].text, /closed for now/);
 });
+
+test('Pidgin only for buyers who write it', async () => {
+  const { inPidgin, soundsWrong } = await import('../lib/agent/rules');
+  const chat = (...lines: string[]) => inPidgin(lines.map((body) => ({ who: 'buyer', body })));
+  for (const c of [['how much is the ankara dress'], ['abeg do you have this in blue please'], ['I don’t want it, don\'t send'], ['wetin dey ground', 'do you have it in size 43 or bigger please', 'please send the red one']]) assert.equal(chat(...c), false, c[0]);
+  for (const c of [['how far'], ['wetin dey ground', '43'], ['show me any other thing wey una get'], ['how far', '3 Herbert Macaulay, 08099998888']]) assert.equal(chat(...c), true, c[0]);
+  assert.equal(soundsWrong({ reply: '42 don finish. 43 dey.' }).length, 1);
+  assert.deepEqual(soundsWrong({ reply: '42 don finish. 43 dey.' }, true), []);
+  assert.deepEqual(soundsWrong({ reply: 'We don’t have 42, but 43 is in.' }), []);
+});
+
+/** What the rules see, without a database. */
+async function view(...lines: string[]) {
+  const item = { id: '12345678-0000', name: 'iPhone 12', about: '', price: 330000, lowest: 315000, photo: null, sizes: [{ size: 'one', left: 1 }] };
+  return {
+    shop: { pickup: true, place: 'Ikeja' }, items: [item], areas: [{ id: '', area: 'Yaba, Surulere', courier: '', charge: 2000, takes: '' }, { id: '', area: 'Lekki', courier: '', charge: 3000, takes: '' }],
+    lessons: [], asked: [], orders: [], waits: [], haggle: {}, draft: null, talk: lines.map((body) => ({ who: 'buyer', body, shown: [] })),
+  } as unknown as import('../lib/agent/rules').View;
+}
+test('the agent never guesses about an allergy', async () => {
+  const { check, healthUnknown, think } = await import('../lib/agent/rules');
+  const guess = async () => ({ reply: 'Yes, we use crayfish.' });
+  const v = await view('my son is allergic to crayfish, is it in the egusi?');
+  const out = await think(v, '', guess);
+  assert.match(out.reply, /don’t want to guess/);
+  assert.match(out.ask_owner!, /allergic to crayfish/);
+  v.asked = ['crayfish?'];
+  v.talk.push({ who: 'buyer', body: 'so can he eat it or not', shown: [] });
+  const next = await think(v, '', guess);
+  assert.match(next.reply, /hold off until we are sure/);
+  assert.equal(next.ask_owner, null);
+  v.talk.push({ who: 'buyer', body: 'ok how much is the jollof', shown: [] });
+  assert.equal(healthUnknown(v), false);
+  v.lessons = [{ question: 'Crayfish?', answer: 'Crayfish is in the egusi, none in the jollof.' }];
+  v.talk.push({ who: 'buyer', body: 'so is crayfish in it, he is allergic to crayfish', shown: [] });
+  assert.equal(healthUnknown(v), false);
+  assert.deepEqual(check(v, { reply: 'There is crayfish in the egusi. The jollof has none.' }), []);
+  assert.match(check(v, { reply: 'He can safely enjoy the jollof.' })[0], /do not promise/);
+});
+test('a good offer is taken, not undercut', async () => {
+  const { check, offerIn } = await import('../lib/agent/rules');
+  const v = await view('325 and i pay now');
+  assert.match(check(v, { reply: '324 then', haggling: [{ id: '12345678', price: 324000 }] })[0], /offered ₦325,000/);
+  assert.deepEqual(check(v, { reply: '325 is fine', haggling: [{ id: '12345678', price: 325000 }] }), []);
+  assert.deepEqual([offerIn('ok 15k', 20000), offerIn('i want 2, size 43', 20000), offerIn('18,500 last', 20000), offerIn('call 08030001111', 20000)], [15000, null, 18500, null]);
+});
+test('an order with everything in it goes straight to payment, at one price', async () => {
+  const { sellsBadly, tidy, totalOf } = await import('../lib/agent/rules');
+  const v = await view('Yaba, 3 Herbert Macaulay, 08099998888');
+  const order = { items: [{ id: '12345678', option: '', qty: 1, unit_price: 330000 }], area: 'yaba', address: '3 Herbert Macaulay', phone: '08099998888' };
+  const out = tidy(v, { reply: 'Shall we send payment?', order });
+  assert.deepEqual([out.order!.area, out.order!.items![0].option, totalOf(v, out.order!)], ['Yaba, Surulere', 'one', 332000]);
+  assert.match(sellsBadly(v, out)[0], /set send_payment to true/);
+  assert.match(sellsBadly(v, { ...out, send_payment: true, reply: 'Delivery is ₦2,000.' })[0], /₦332,000/);
+  assert.deepEqual(sellsBadly(v, { ...out, send_payment: true, reply: '₦332,000 for everything.' }), []);
+  assert.equal(tidy(v, { reply: '', order: { ...order, area: 'pickup' } }).order!.area, 'Pickup at Ikeja');
+});
+
+test('nobody is asked to pay twice for one order', async () => {
+  const { check, sellsBadly } = await import('../lib/agent/rules');
+  const v = await view('Yaba, 3 Herbert Macaulay, 08099998888');
+  v.orders = [{ number: 1, status: 'paid', total: 332000, area: 'Yaba, Surulere', lines: [{ name: 'iPhone 12', size: 'one', quantity: 1 }] }] as unknown as typeof v.orders;
+  v.talk.push({ who: 'event', body: 'Bachs confirmed ₦332,000', shown: [] });
+  const out = { reply: 'Your money is in.', send_payment: true, order: { items: [{ id: '12345678', option: 'one', qty: 1, unit_price: 330000 }], area: 'Yaba, Surulere', address: '3 Herbert Macaulay', phone: '08099998888' } };
+  assert.match(check(v, out)[0], /already paid/);
+  assert.deepEqual(sellsBadly(v, { ...out, send_payment: false }), []);
+  v.talk.push({ who: 'buyer', body: 'thanks', shown: [] });
+  assert.match(check(v, out)[0], /already paid/);
+  v.talk.push({ who: 'buyer', body: 'send me another one to the same place', shown: [] });
+  assert.deepEqual(check(v, out), []);
+});
+test('a price is only the last one when it is', async () => {
+  const { sellsBadly } = await import('../lib/agent/rules');
+  const v = await view('how much last');
+  assert.match(sellsBadly(v, { reply: '₦324,000 is our final price.', haggling: [{ id: '12345678', price: 324000 }] })[0], /not your last price/);
+  assert.deepEqual(sellsBadly(v, { reply: '₦315,000, last price.', haggling: [{ id: '12345678', price: 315000 }] }), []);
+});
+
+test('when the model cannot get it right, the buyer gets a safe line and the owner a clear question', async () => {
+  const { think } = await import('../lib/agent/rules');
+  const v = await view('I have paid');
+  const out = await think(v, '', async () => ({ reply: 'We have received your payment.' }));
+  assert.match(out.reply, /^One moment/);
+  assert.match(out.ask_owner!, /^A buyer wrote: "I have paid"/);
+  let n = 0;
+  const kept = await think(v, '', async () => (n++ ? { reply: 'We have received your payment.' } : { reply: 'We are checking with the team.', ask_owner: 'Paid?' }));
+  assert.equal(kept.ask_owner, 'Paid?');
+});
+
+test('money is never said to have arrived before Bachs says so', async () => {
+  const { check } = await import('../lib/agent/rules');
+  const v = await view('I have paid');
+  for (const reply of ['We have received your payment.', 'We’ve seen your transfer, thank you.', 'Thank you for your payment!', 'Payment don enter!', 'We don see the alert.', 'Your payment has been confirmed.', 'Since you have paid, the rider is on the way.']) assert.equal(check(v, { reply }).length, 1, reply);
+  for (const reply of ['The money has not come in yet.', 'We have not received your payment.', 'We haven’t seen the transfer yet.', 'Once we get your payment, the rider moves.', 'E never enter o.', 'That comes to ₦24,500, delivered. Please pay with the button below.']) assert.deepEqual(check(v, { reply }), [], reply);
+});

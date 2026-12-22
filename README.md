@@ -9,6 +9,7 @@ npm install
 npm run dev        # http://localhost:3000, in test mode
 npm test
 npm run typecheck
+npm run live       # plays test chats on Google's real models, about 4 minutes on the free plan
 npm run build
 ```
 

@@ -51,28 +51,110 @@ const roundOf = (v: View, item: ItemRow): Haggle => v.haggle[item.id] ?? { round
 const list = <T,>(x: T[] | null | undefined): T[] => (Array.isArray(x) ? x : []);
 
 /** "Your payment is confirmed" is a claim. "Once your payment is confirmed" and "it has not come in" are not. */
-const claimsPaid = (x: string) =>
-  /\b(payment|money|transfer|alert)\b.{0,40}\b(confirmed|received|landed|entered|come in|came in|is in|don enter|don land)\b/i.test(x) &&
+const soundsPaid = (x: string) =>
+  /\b(payment|money|transfer|alert)\b.{0,40}\b(confirmed|received|landed|entered|come in|came in|is in|don enter|don land)\b/i.test(x)
+    || /\b(received|confirmed|gotten|got|seen|see|don get|don see|don receive)\b.{0,25}\b(payment|money|transfer|alert)\b/i.test(x)
+    || /\b(thanks|thank you) for (paying|your payment|the payment)\b/i.test(x)
+    || /\byou(['’]ve| have)? paid\b/i.test(x);
+const claimsPaid = (x: string) => soundsPaid(x) &&
   !/\b(not|never|neva|once|when|until|till|after|before|if|as soon|yet|no|unless|only)\b|n['’]t\b/i.test(x);
+
+const same = (a: string, b: string) => a.toLowerCase().trim() === b.toLowerCase().trim();
+/** Models write "Yaba" for "Yaba, Surulere, Ikeja", or leave out the size of something that has none. Both are clear enough. */
+export function tidy(v: View, out: Answered): Answered {
+  const o = out?.order;
+  if (!o || typeof o !== 'object') return out;
+  const items = list(o.items).map((l) => {
+    const sizes = byCode(v, l?.id)?.sizes ?? [];
+    const size = sizes.length === 1 && sizes[0].size === 'one' ? 'one' : sizes.find((s) => same(s.size, String(l?.option ?? '')))?.size;
+    return { ...l, option: size ?? l?.option };
+  });
+  const said = String(o.area ?? '').toLowerCase().trim();
+  const pickup = pickupOf(v.shop);
+  let area = o.area;
+  if (pickup && /pick\s?-?up/.test(said)) area = pickup;
+  else if (said) {
+    const fits = v.areas.filter((a) => same(a.area, said));
+    const near = fits.length ? fits : v.areas.filter((a) => a.area.toLowerCase().includes(said) || said.includes(a.area.toLowerCase()));
+    if (near.length === 1) area = near[0].area;
+  }
+  return { ...out, order: { ...o, items, area } };
+}
+export const totalOf = (v: View, o: Draft) => list(o.items).reduce((t, l) => t + l.unit_price * l.qty, 0) + (v.areas.find((a) => a.area === o.area)?.charge ?? 0);
+
+/** The price a buyer named for this item in their latest message, if they named one: "320" for a ₦330,000 phone is ₦320,000. */
+export function offerIn(message: string, price: number): number | null {
+  for (const m of message.toLowerCase().replace(/(\d),(?=\d{3})/g, '$1').matchAll(/(?<![\d.])(\d+(?:\.\d+)?)\s*(k\b)?/g)) {
+    for (const n of m[2] ? [Number(m[1]) * 1000] : [Number(m[1]), Number(m[1]) * 1000]) if (n >= price * 0.4 && n <= price) return Math.round(n);
+  }
+  return null;
+}
+
+/** What the buyer has just offered for an item, and whether it can be taken. */
+export function offerFor(v: View, i: ItemRow) {
+  const last = v.talk.filter((m) => m.who === 'buyer').at(-1)?.body ?? '';
+  const offer = i.lowest < i.price ? offerIn(last, i.price) : null;
+  if (!offer) return null;
+  return { offer, take: offer >= canGoTo(i, roundOf(v, i).round) };
+}
+
+const lately = (v: View) => v.talk.filter((m) => m.who === 'buyer').slice(-3).map((m) => m.body.toLowerCase());
+const HEALTH = /allerg|react(s|ion)? to|intoleran|pregnan|diabet|asthma|ulcer|medical condition/;
+/**
+ * A wrong word about an allergy can put someone in hospital, and the model does guess. So until the owner has written
+ * about that very thing, the model is not asked: the buyer gets a fixed line, and the owner gets the question.
+ */
+export function healthUnknown(v: View): boolean {
+  const recent = lately(v);
+  const last = recent.at(-1) ?? '';
+  const asked = recent.join(' ');
+  if (!HEALTH.test(last) && !(HEALTH.test(asked) && /\b(eat|chop|drink|take|safe|sure|has|have|contain|inside|in it|what about)\b/.test(last))) return false;
+  const about = [...asked.matchAll(/(?:allerg\w*|reacts?|reaction|intoleran\w*) (?:to |of |for )?(?:the |any )?([a-z]+)/g)].map((m) => m[1].replace(/s$/, ''));
+  const known = [...v.items.map((i) => `${i.name} ${i.about}`), ...v.lessons.map((l) => `${l.question} ${l.answer}`), ...v.talk.filter((m) => m.who === 'event').map((m) => m.body)].join(' ').toLowerCase();
+  return !about.length || !about.every((w) => known.includes(w));
+}
+function healthAnswer(v: View): Answered {
+  const again = v.asked.length > 0;
+  const said = v.talk.filter((m) => m.who === 'buyer').at(-1)!.body.slice(0, 300);
+  const lines = inPidgin(v.talk)
+    ? ['We no wan guess for this kind matter. Abeg hold on first, we go message you here.', 'Make e no chop am yet. We go message you here once we sure.']
+    : ['We don’t want to guess about that. Please hold off for now, and we will message you here with a proper answer.', 'Please hold off until we are sure. We will message you here.'];
+  return { reply: lines[again ? 1 : 0], ask_owner: again ? null : `A buyer asked about their health: "${said}" What exactly is in it? Your answer goes to them.`, order: v.draft };
+}
+
+const isPaid = (o: { status: string }) => !['waiting', 'cancelled', 'refunded'].includes(o.status);
+/** The same goods as an order that is already paid, when the buyer has not asked for more. */
+function paysAgain(v: View, o: Draft) {
+  const goods = (lines: { name?: string; size?: string; quantity?: number }[]) => lines.map((l) => `${l.name}/${l.size}/${l.quantity}`).sort().join();
+  const wanted = goods(list(o.items).map((l) => ({ name: byCode(v, l.id)?.name, size: l.option || 'one', quantity: l.qty })));
+  if (!v.orders.some((p) => isPaid(p) && goods(p.lines) === wanted)) return false;
+  const since = v.talk.slice(v.talk.findLastIndex((m) => m.who === 'event') + 1).filter((m) => m.who === 'buyer').map((m) => m.body).join(' ');
+  return !/\b(another|again|more|same|extra|second|order|buy|want|need|add)\b/i.test(since);
+}
 
 /** What is wrong with an answer, in words the model can act on. Nothing goes to a buyer while this finds something. */
 export function check(v: View, out: Answered): string[] {
   const bad: string[] = [];
   if (!out || typeof out.reply !== 'string' || !out.reply.trim()) return ['reply is empty'];
   if (out.reply.length > 1500) bad.push('reply is far too long');
-  const paid = v.orders.some((o) => !['waiting', 'cancelled', 'refunded'].includes(o.status));
+  const paid = v.orders.some(isPaid);
   if (!paid && out.reply.split(/[.!?\n]/).some(claimsPaid)) bad.push('no payment has been confirmed by Bachs, so do not say that money has arrived');
+
+  if (lately(v).some((m) => HEALTH.test(m)) && /\bsafe(ly)?\b|\bcan (eat|enjoy|have)\b/i.test(out.reply)) bad.push('do not promise that anything is safe for someone with a health problem; say what is in it and what is not, as the shop facts put it');
 
   for (const h of list(out.haggling)) {
     const item = byCode(v, h?.id);
     if (!item) { bad.push(`unknown item ${h?.id}`); continue; }
     const low = canGoTo(item, roundOf(v, item).round);
+    const offer = offerIn(lately(v).at(-1) ?? '', item.price);
+    if (offer && offer >= low && Number(h.price) < offer) bad.push(`the buyer offered ${naira(offer)} for ${item.name} themselves, so take ${naira(offer)}`);
     if (!(Number(h.price) >= low)) bad.push(`${item.name} cannot go below ${naira(low)} in this message`);
   }
 
   if (!out.send_payment) return bad;
   const o = out.order;
   if (!o || !list(o.items).length) return [...bad, 'send_payment needs a full order'];
+  if (paysAgain(v, o)) return [...bad, 'they have already paid for exactly this, so set send_payment to false and order to null; never ask for the same money twice'];
   const wanted: Record<string, number> = {};
   for (const l of o.items!) {
     const item = byCode(v, l?.id);
@@ -97,12 +179,57 @@ export function check(v: View, out: Answered): string[] {
   return bad;
 }
 
-/** Things that sound wrong but do no harm. The model gets one chance to reword them. */
-export function soundsWrong(out: Answered) {
+const PIDGIN = /\b(wetin|dey|una|wey|oya|abeg|sabi|wahala|wan|dem|don(?!['’])|how far|e go|e get|make (?:e|i|we|una)|na (?:so|wetin|how)|no be|fit do|go fit|neva|sef)\b/gi;
+const markers = (s: string) => s.match(PIDGIN)?.length ?? 0;
+/**
+ * Whether to answer in Pidgin. Decided here, because the model slips into it unasked.
+ * One stray word in an English sentence is not Pidgin. A size, a price or an address keeps the language of the chat.
+ */
+export function inPidgin(talk: { who: string; body: string }[]) {
+  let pidgin = false;
+  for (const { body } of talk.filter((m) => m.who === 'buyer')) {
+    const words = body.trim().split(/\s+/).length;
+    const found = markers(body);
+    if (found >= 2 || (found === 1 && words <= 4)) pidgin = true;
+    else if (words >= 4 && !/\d/.test(body)) pidgin = false;
+  }
+  return pidgin;
+}
+
+/** Slips that do no harm, but cost sales or sound like a machine. The model gets one chance to fix them. */
+export function sellsBadly(v: View, out: Answered): string[] {
+  const bad: string[] = [];
+  const open = v.orders.some((o) => o.status === 'waiting');
+  const paid = v.orders.some(isPaid);
+  if (/\b(last|final|lowest|best) (price|offer|figure)\b|\bprice is final\b/i.test(out.reply) && list(out.haggling).some((h) => Number(h.price) > (byCode(v, h.id)?.lowest ?? 0))) bad.push('that is not your last price, so do not call it the last, final or best price');
+  if (/\b(shall|should|can|may) (we|i) send\b[^.?!]*\bpay/i.test(out.reply)) bad.push('do not ask whether to send payment; if everything needed is known, fill in order, set send_payment to true and give the total');
+  if (/\bfull name\b/i.test(out.reply)) bad.push('do not ask for a full name; any name is enough, and a name is not needed to send payment');
+  if (out.send_payment && out.order && !open) {
+    const total = totalOf(v, out.order);
+    const short = `${total / 1000}k`;
+    const said = out.reply.replace(/[,\s]/g, '').toLowerCase();
+    if (!said.includes(String(total)) && !said.includes(short)) bad.push(`give the buyer one price for everything, ${naira(total)}, and do not split off the delivery`);
+  } else {
+    if (!open && !paid && /\b(button|card|link)\b/i.test(out.reply) && /\bpay/i.test(out.reply)) bad.push('it talks about a way to pay, but none has been sent; set send_payment to true if everything is known, or ask for what is missing');
+    if (!open && !paid && out.order && !check(v, { ...out, send_payment: true }).length) bad.push('everything needed is known, so set send_payment to true now and give the total, instead of asking again');
+  }
+  const questions = (s: string) => (s.match(/[^.!?\n]+\?/g) ?? []).map((q) => q.trim().toLowerCase());
+  const before = v.talk.filter((m) => m.who === 'agent').slice(-2).flatMap((m) => questions(m.body));
+  if (questions(out.reply).some((q) => before.includes(q))) bad.push('it asks the same question again in the same words; answer what they said, and leave that question out for now');
+  return bad;
+}
+
+/** The same, for how it sounds. */
+export function soundsWrong(out: Answered, pidgin = false) {
   const text = String(out?.reply ?? '');
   const bad: string[] = [];
   if ((text.match(/\?/g) ?? []).length > 1) bad.push('it asks more than one question; ask only the first one that matters and stop');
   if (/\b(the owner|my boss|our boss|the manager|my manager)\b/i.test(text)) bad.push('it mentions the owner or a boss; speak as the shop itself');
+  if (/\blet me (find out|check|confirm|ask)\b/i.test(text)) bad.push('it says you will find out or check; say what you do know, and that you will message them here about the rest');
+  if (/\b(ask|check|confirm)(ing)?\b[^.?!]{0,40}\b(owner|boss|manager|team|kitchen|staff|chef)\b/i.test(text)) bad.push('do not say you are asking or checking with anybody; you are the shop');
+  if (/\bchecking (our|the|my) (system|account|bank)/i.test(text)) bad.push('do not say you are checking a system or an account; say the money has not come in, and that the button under your message is the way to pay');
+  if (/\b(thousand|hundred) naira\b/i.test(text)) bad.push('write prices in figures, like ₦18,000 or 18k, not in words');
+  if (!pidgin && (markers(text) || /\bna ₦/i.test(text))) bad.push('it has Pidgin in it, but this buyer writes English; write plain English');
   return bad;
 }
 
@@ -127,11 +254,20 @@ export function haggleAfter(v: View, out: Answered) {
 export type Ask = (prompt: string) => Promise<Answered>;
 /** One answer: ask, check, let the model correct itself once, and otherwise say something safe. */
 export async function think(v: View, prompt: string, ask: Ask): Promise<Answered> {
-  const first = await ask(prompt);
-  const bad = [...check(v, first), ...soundsWrong(first)];
+  if (healthUnknown(v)) return healthAnswer(v);
+  const first = tidy(v, await ask(prompt));
+  const wrong = check(v, first);
+  const bad = [...wrong, ...(first?.reply ? [...sellsBadly(v, first), ...soundsWrong(first, inPidgin(v.talk))] : [])];
   if (!bad.length) return first;
-  const second = await ask(`${prompt}\n\nYour last answer was ${JSON.stringify(first)}\nIt cannot be used: ${bad.join('; ')}. Write a new answer that fixes this. The buyer never saw the last one.`);
-  const still = check(v, second);
-  if (!still.length) return second;
-  return { reply: 'One moment, let me sort this out for you. I will message you here.', ask_owner: `I could not finish a sale by myself: ${still.join('; ')}. What should I tell the buyer?` };
+  const second = tidy(v, await ask(`${prompt}\n\nYour last answer was ${JSON.stringify(first)}\nIt cannot be used: ${bad.join('; ')}. Write a new answer that fixes this and keeps the rest. The buyer never saw the last one.`));
+  if (!check(v, second).length) return second;
+  // Rewording can lose the question for the owner.
+  const both = second && { ...second, ask_owner: second.ask_owner || first?.ask_owner };
+  if (!check(v, both).length) return both;
+  if (!wrong.length) return first; // only its wording was off
+  const said = v.talk.filter((m) => m.who === 'buyer').at(-1)?.body.slice(0, 300) ?? '';
+  return {
+    reply: 'One moment, let me sort this out for you. I will message you here.',
+    ask_owner: `A buyer wrote: "${said}" I was not sure what to answer. What should I tell them?`,
+  };
 }
