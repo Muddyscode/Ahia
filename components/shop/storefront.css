@@ -1,0 +1,41 @@
+.storefront { background: var(--con); min-height: 100vh; overflow-x: clip; }
+.hero-shop { position: relative; height: min(92svh, 860px); min-height: 560px; background: var(--sc); color: #fff; overflow: hidden; transition: background 0.6s; }
+.hero-shop > img { position: absolute; right: 0; top: 0; width: 64%; height: 100%; object-fit: cover; object-position: 60% 60%; -webkit-mask: linear-gradient(90deg, #0000, #000 50%); mask: linear-gradient(90deg, #0000, #000 50%); animation: arrive 0.7s var(--ease) both; }
+@keyframes arrive { from { opacity: 0; transform: scale(1.05); } }
+.hero-text { position: absolute; left: var(--pad); bottom: clamp(110px, 15vh, 170px); z-index: 2; max-width: min(620px, calc(100% - 36px)); }
+.hero-text h1 { font-size: clamp(76px, 13vw, 210px); line-height: 1; }
+.hero-text p { margin: 12px 0 22px; font-size: 19px; max-width: 26em; }
+.btn.white { background: #fff; }
+.hero-shop .edge { position: absolute; inset: auto 0 -1px; --e: var(--con); --eh: 84px; z-index: 3; }
+.demo-bar { position: absolute; z-index: 6; inset: 0 0 auto; display: flex; align-items: center; gap: 10px 18px; padding: 10px var(--pad); background: var(--ink); flex-wrap: wrap; }
+.colours { display: flex; margin-left: auto; }
+.colours button { width: 44px; height: 44px; display: grid; place-items: center; }
+.colours button::before { content: ''; width: 26px; height: 26px; background: var(--x); border-radius: 4px; box-shadow: 0 0 0 1.5px #fff9; transition: 0.35s var(--spring); }
+.colours [aria-pressed='true']::before { transform: scale(1.2); box-shadow: 0 0 0 3px #fff; }
+
+.wares { display: grid; grid-template-columns: repeat(4, 1fr); gap: clamp(12px, 1.6vw, 24px); padding: 40px var(--pad) 90px; }
+.wares .item { background: var(--card); border-radius: 4px; padding-bottom: 16px; }
+.pad { position: relative; height: clamp(230px, 24vw, 350px); border-radius: 4px 4px 0 0; background: linear-gradient(var(--sc), var(--sd)); display: grid; place-items: center; transition: background 0.6s; }
+.pad .turn { width: min(84%, 320px); aspect-ratio: 1; transform-origin: 50% 60%; }
+.near .pad .turn { transform: scale(1.32); }
+.pad .plate { bottom: 14px; }
+.about { padding: 16px 16px 0; }
+.wares .price { font-size: 32px; }
+.left { font-size: 15px; color: #5a564f; }
+.about .btn { width: 100%; margin-top: 12px; background: var(--sc); color: #fff; }
+
+.preview { position: fixed; inset: 0; width: 100%; height: 100%; max-width: none; max-height: none; border: 0; padding: 0; background: #0c0b0ab8; -webkit-backdrop-filter: blur(16px); backdrop-filter: blur(16px); color: #fff; --pw: min(372px, 86vw, 42svh); }
+.preview[open] { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 12px; }
+.preview::backdrop { background: none; }
+.preview p { font-weight: 600; text-align: center; padding: 0 76px; }
+.preview .phone { animation: up 0.7s var(--spring) both; }
+.close { position: absolute; right: 18px; top: 18px; width: 52px; height: 52px; display: grid; place-items: center; background: #ffffff26; border-radius: 4px; }
+
+@media (max-width: 1000px) { .wares { grid-template-columns: 1fr 1fr; } .pad { height: 48vw; } }
+@media (max-width: 760px) {
+  .hero-shop { height: 780px; }
+  .hero-shop > img { width: 100%; height: 56%; top: auto; bottom: 0; -webkit-mask: linear-gradient(#0000, #000 34%); mask: linear-gradient(#0000, #000 34%); }
+  .hero-text { top: 100px; bottom: auto; }
+  .demo-bar span { display: none; }
+}
+@media (max-width: 480px) { .wares { grid-template-columns: 1fr; } .pad { height: 74vw; } }

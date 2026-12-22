@@ -1,0 +1,74 @@
+:root {
+  --ink: #0c0b0a;
+  --yel: #ffc940;
+  --red: #b5231b;
+  --deep: #5e0e0b;
+  --con: #e3e4e0;
+  --card: #f4f4f1;
+  --ease: cubic-bezier(0.2, 0.8, 0.2, 1);
+  --spring: cubic-bezier(0.3, 1.45, 0.5, 1);
+  --turn: cubic-bezier(0.6, 0, 0.15, 1);
+  --pad: clamp(18px, 4.4vw, 64px);
+  --big: 'Anton', 'Arial Narrow', sans-serif;
+  --body: 'Reddit Sans Variable', system-ui, sans-serif;
+}
+
+* { box-sizing: border-box; margin: 0; }
+html { -webkit-text-size-adjust: 100%; }
+body {
+  font: 400 17px/1.5 var(--body);
+  color: var(--ink);
+  background: var(--con);
+  overflow-x: clip;
+  -webkit-font-smoothing: antialiased;
+}
+button, a, input { font: inherit; color: inherit; }
+button { border: 0; background: none; cursor: pointer; touch-action: manipulation; padding: 0; }
+a { text-decoration: none; }
+ul { padding: 0; list-style: none; }
+img, svg, canvas { display: block; }
+:focus-visible { outline: 3px solid var(--yel); outline-offset: 3px; border-radius: 4px; }
+
+h1, h2, .big {
+  font-family: var(--big);
+  font-weight: 400;
+  text-transform: uppercase;
+  line-height: 1.04;
+  letter-spacing: -0.005em;
+  text-wrap: balance;
+}
+h2 { font-size: clamp(46px, 8.2vw, 132px); }
+.lead { font-size: clamp(17px, 1.5vw, 21px); max-width: 32em; }
+
+.ic {
+  width: 24px; height: 24px; flex: none;
+  fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round;
+}
+.logo { display: inline-flex; align-items: center; gap: 10px; min-height: 44px; font: 400 26px/1 var(--big); text-transform: uppercase; }
+.logo svg { width: 27px; height: 27px; }
+
+.btn {
+  display: inline-flex; align-items: center; justify-content: center; gap: 10px;
+  min-height: 54px; padding: 0 24px; border-radius: 4px;
+  background: var(--yel); color: var(--ink); font-weight: 700; white-space: nowrap;
+  transition: transform 0.35s var(--spring), background 0.2s;
+}
+.btn .ic { transition: transform 0.4s var(--ease); }
+.btn:hover .ic { transform: translateX(5px); }
+.btn:active { transform: scale(0.95); }
+.btn.glass { background: #ffffff26; color: #fff; -webkit-backdrop-filter: blur(16px); backdrop-filter: blur(16px); }
+
+/* Staircase edge: a row of real blocks. --h is each block's height, --q how far it has risen. */
+.edge { display: flex; align-items: flex-end; height: var(--eh, clamp(70px, 11vw, 170px)); pointer-events: none; }
+.edge i { flex: 1; background: var(--e); height: calc(var(--h) * var(--q, 1) * 1% + 1px); margin-right: -1px; }
+
+/* Goods that turn */
+.turn { position: relative; flex: none; touch-action: pan-y; }
+.turn img, .turn canvas { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; transition: opacity 0.3s; }
+.turn.live img { opacity: 0; }
+
+@keyframes up { from { opacity: 0; transform: translateY(14px) scale(0.9); } }
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { animation: none !important; transition-duration: 0.01ms !important; transition-delay: 0s !important; }
+}

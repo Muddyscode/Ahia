@@ -1,0 +1,11 @@
+/* A product that comes closer when someone reaches for it */
+.item { position: relative; display: flex; flex-direction: column; cursor: grab; user-select: none; -webkit-user-select: none; }
+.item .turn { z-index: 2; transition: transform 0.8s var(--spring); }
+.item .plate {
+  position: absolute; z-index: 1; left: 50%; width: 62%; height: 34px; margin-left: -31%; border-radius: 50%;
+  background: radial-gradient(#ffffff70, #ffffff14 60%, #fff0 72%); opacity: 0; transform: scale(0.5); transition: 0.6s var(--ease);
+}
+.item.near { z-index: 4; }
+.item.near .plate { opacity: 1; transform: none; }
+.item b { display: block; font-size: 18px; font-weight: 600; }
+.item .price { font: 400 clamp(26px, 2.5vw, 40px) / 1.15 var(--big); }

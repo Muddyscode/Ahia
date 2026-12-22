@@ -1,0 +1,3 @@
+.opening-soon { min-height: 100svh; padding: 20px var(--pad) clamp(28px, 5vh, 56px); display: flex; flex-direction: column; justify-content: space-between; color: #fff; background: linear-gradient(#0c0b0a99, #0c0b0a00 40%, #0c0b0ae0), url('/img/market.webp') center / cover var(--ink); }
+.opening-soon h1 { font-size: clamp(60px, 13vw, 220px); }
+.opening-soon p { margin: 14px 0 22px; }

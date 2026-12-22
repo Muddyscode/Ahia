@@ -1,0 +1,39 @@
+/* The phone, and the look of each chat app inside it */
+.phone { position: relative; width: var(--pw, 340px); aspect-ratio: 780 / 1500; flex: none; }
+.phone > .frame { position: absolute; inset: 0; width: 100%; height: 100%; z-index: 3; pointer-events: none; }
+.screen {
+  position: absolute; left: 9.8%; right: 9.8%; top: 4.1%; bottom: 4.2%;
+  border-radius: calc(var(--pw, 340px) * 0.118); overflow: hidden;
+  background: var(--cb); color: var(--ct, #111);
+  display: flex; flex-direction: column; font-size: 14px; line-height: 1.35;
+}
+.screen::after { content: ''; position: absolute; inset: 0; z-index: 4; pointer-events: none; background: linear-gradient(112deg, #ffffff1f, #fff0 26% 100%); }
+.status { display: flex; justify-content: space-between; padding: 11px 24px 0; font-weight: 600; font-size: 12.5px; height: 38px; flex: none; background: var(--hb); color: var(--hc); }
+.head { display: flex; gap: 10px; align-items: center; padding: 8px 14px 10px; background: var(--hb); color: var(--hc); flex: none; border-bottom: 1px solid #0001; }
+.head .av { width: 34px; height: 34px; border-radius: 50%; background: var(--red); color: #fff; display: grid; place-items: center; font: 400 16px/1 var(--big); }
+.head b { display: block; font-weight: 600; }
+.head small { font-size: 12px; opacity: 0.8; }
+.log { flex: 1; min-height: 0; overflow: hidden; display: flex; flex-direction: column; justify-content: flex-end; gap: 6px; padding: 12px; }
+.m { flex: none; max-width: 84%; padding: 8px 11px; border-radius: 14px; background: var(--in); color: var(--inc); align-self: flex-start; animation: up 0.45s var(--spring) both; transform-origin: 0 100%; }
+.m.buyer { align-self: flex-end; background: var(--out); color: var(--outc); transform-origin: 100% 100%; }
+.m.comment { background: none; color: inherit; border: 1px solid #8886; font-size: 13px; }
+.m.comment small { display: block; opacity: 0.75; }
+.m.pic { padding: 4px; }
+.m.pic img { width: 150px; height: 118px; object-fit: contain; border-radius: 11px; background: linear-gradient(#c73a30, #8d1a14); }
+.m.pay { background: #fff; color: #111; width: 84%; padding: 12px; box-shadow: 0 1px 4px #0002; }
+.m.pay .big { font-size: 30px; }
+.m.pay .state { margin-top: 8px; min-height: 38px; border-radius: 9px; background: var(--ink); color: #fff; font-weight: 700; display: flex; gap: 7px; align-items: center; justify-content: center; transition: background 0.4s, color 0.4s; }
+.m.pay.paid .state { background: var(--yel); color: var(--ink); }
+.m.pay .ic { width: 18px; height: 18px; stroke-width: 3; }
+.dots { display: flex; gap: 4px; padding: 12px; }
+.dots i { width: 7px; height: 7px; border-radius: 50%; background: currentColor; opacity: 0.4; animation: dot 1s infinite alternate; }
+.dots i:nth-child(2) { animation-delay: 0.2s; }
+.dots i:nth-child(3) { animation-delay: 0.4s; }
+@keyframes dot { to { opacity: 1; transform: translateY(-3px); } }
+.typebox { flex: none; margin: 0 10px 22px; border-radius: 99px; padding: 9px 15px; border: 1px solid #8884; color: #6b6b6b; font-size: 13px; background: var(--fb, #fff); }
+
+.wa { --cb: #efe7dd; --hb: #f6f5f3; --hc: #111; --in: #fff; --inc: #111; --out: #d9fdd3; --outc: #0b2310; }
+.tg { --cb: #bfd6e6; --hb: #fff; --hc: #111; --in: #fff; --inc: #111; --out: #e8fbd6; --outc: #10240a; }
+.ig { --cb: #fff; --hb: #fff; --hc: #111; --in: #efefef; --inc: #111; --out: #2f6fe4; --outc: #fff; }
+.tt { --cb: #121212; --ct: #fff; --hb: #121212; --hc: #fff; --in: #2b2b2b; --inc: #fff; --out: #c81e45; --outc: #fff; --fb: #1f1f1f; }
+.tt .typebox { color: #a5a5a5; }
