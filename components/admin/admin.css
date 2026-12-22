@@ -1,0 +1,19 @@
+.admin { display: grid; grid-template-columns: 230px minmax(0, 1fr); }
+.admin-side { position: sticky; top: 0; height: 100svh; padding: 26px 16px; background: #000; display: flex; flex-direction: column; gap: 30px; }
+.admin-side .logo { padding: 0 12px; }
+.admin-nav { display: grid; gap: 4px; }
+.admin-nav a { display: flex; align-items: center; gap: 12px; min-height: 50px; padding: 0 14px; border-radius: 4px; font-weight: 600; transition: background 0.3s, color 0.3s; }
+.admin-nav a:hover { background: #ffffff14; } .admin-nav .on, .admin-nav .on:hover { background: var(--yel); color: var(--ink); }
+.admin-main { padding: 40px clamp(18px, 3.5vw, 56px) 80px; display: grid; gap: 18px; align-content: start; min-width: 0; }
+.admin-main > header { margin-bottom: 14px; animation: rise 0.7s var(--ease) both; }
+.admin-main h1 { font-size: clamp(52px, 7vw, 108px); overflow-wrap: anywhere; }
+.facts { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 18px; }
+.facts strong { display: block; font: 400 clamp(32px, 3.4vw, 50px) / 1.2 var(--big); }
+@media (max-width: 960px) {
+  .admin { display: block; }
+  .admin-side { position: static; height: auto; padding: 18px; }
+  .admin-nav { position: fixed; z-index: 20; left: 12px; right: 12px; bottom: calc(12px + env(safe-area-inset-bottom)); grid-template-columns: repeat(4, 1fr); padding: 6px; border-radius: 34px; background: #000000d0; border: 1px solid #ffffff38; -webkit-backdrop-filter: blur(22px); backdrop-filter: blur(22px); }
+  .admin-nav a { flex-direction: column; justify-content: center; gap: 2px; min-height: 56px; padding: 0; font-size: 13px; border-radius: 28px; }
+  .admin-main { padding: 24px 16px 120px; }
+  .facts { grid-template-columns: 1fr 1fr; gap: 12px; } .facts .card { padding: 18px; }
+}

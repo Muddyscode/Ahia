@@ -1,0 +1,53 @@
+import { Icon } from '@/components/icons';
+import { DashPage } from '@/components/dash/page';
+import { Empty, Switch } from '@/components/dash/parts';
+import { Form } from '@/components/ui/form';
+import { naira } from '@/lib/money';
+import { myShop } from '@/lib/my-shop';
+import { areasOf } from '@/lib/shop-data';
+import { addArea, flip, removeArea, saveElsewhere } from '../actions';
+
+export default async function DeliveryPage() {
+  const shop = await myShop();
+  const areas = await areasOf(shop.id);
+  return (
+    <DashPage title="Delivery" sub="Your couriers, your charges.">
+      <div className="cols">
+        <div className="c7 stack">
+          <section className="card">
+            <h2>Where you deliver</h2>
+            {areas.map((a) => (
+              <div className="row" key={a.id}><Icon name="bike" /><span className="grow"><b>{a.area}</b><span className="muted">{a.courier || 'No courier named'}</span></span><b>{naira(a.charge)}</b>
+                <form action={removeArea}><input type="hidden" name="id" value={a.id} /><button className="btn small soft" aria-label={`Remove ${a.area}`}><Icon name="x" size={18} /></button></form></div>
+            ))}
+            {!areas.length && <Empty>Nowhere yet, so buyers can only pick up.</Empty>}
+          </section>
+          <section className="card">
+            <h2>Add an area</h2>
+            <Form action={addArea} key={areas.length}>
+              <label className="field">Area<input name="area" maxLength={60} placeholder="Lekki and VI" /></label>
+              <div className="two">
+                <label className="field">Courier<input name="courier" maxLength={60} placeholder="Musa Express" /></label>
+                <label className="field">Charge<input name="charge" inputMode="decimal" placeholder="₦2,500" /></label>
+              </div>
+              <button className="btn">Add it <Icon name="plus" /></button>
+            </Form>
+          </section>
+        </div>
+        <div className="c5 stack">
+          <section className="card">
+            <div className="between"><h2 style={{ margin: 0 }}>Ahia pays the courier</h2><Switch on={shop.ahia_pays_courier} which="courier" label="Ahia pays the courier" action={flip} /></div>
+            <p className="muted" style={{ marginTop: 10 }}>{shop.ahia_pays_courier ? 'The delivery money goes from the order to the courier you named. You do nothing.' : 'The delivery money comes to you, and you pay the courier yourself.'}</p>
+          </section>
+          <section className="card">
+            <h2>Everywhere else</h2>
+            <Form action={saveElsewhere}>
+              <label className="field">What Ahia tells them<textarea name="elsewhere" rows={3} maxLength={300} defaultValue={shop.elsewhere} /></label>
+              <button className="btn soft">Save</button>
+            </Form>
+          </section>
+        </div>
+      </div>
+    </DashPage>
+  );
+}

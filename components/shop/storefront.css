@@ -4,6 +4,7 @@
 @keyframes arrive { from { opacity: 0; transform: scale(1.05); } }
 .hero-text { position: absolute; left: var(--pad); bottom: clamp(110px, 15vh, 170px); z-index: 2; max-width: min(620px, calc(100% - 36px)); }
 .hero-text h1 { font-size: clamp(76px, 13vw, 210px); line-height: 1; }
+.hero-text h1 + .btn { margin-top: 18px; }
 .hero-text p { margin: 12px 0 22px; font-size: 19px; max-width: 26em; }
 .btn.white { background: #fff; }
 .hero-shop .edge { position: absolute; inset: auto 0 -1px; --e: var(--con); --eh: 84px; z-index: 3; }
@@ -39,3 +40,12 @@
   .demo-bar span { display: none; }
 }
 @media (max-width: 480px) { .wares { grid-template-columns: 1fr; } .pad { height: 74vw; } }
+
+/* A real shop shows the seller's own photos */
+.real-shop .item { cursor: default; }
+.real-shop .pad { overflow: hidden; color: #fff; }
+.shot { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; transition: transform 0.9s var(--ease); }
+.item:hover .shot { transform: scale(1.12); }
+.real-shop .about { display: flex; flex-direction: column; flex: 1; } .real-shop .about .btn { margin-top: auto; } .real-shop .left { margin-bottom: 12px; }
+.gone .shot { filter: grayscale(1); opacity: 0.6; }
+.made { text-align: center; padding: 0 0 40px; font-weight: 600; } .made a { padding: 14px; }

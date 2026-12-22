@@ -6,25 +6,33 @@
     "node": ">=22"
   },
   "scripts": {
-    "dev": "next dev",
+    "dev": "AHIA_TEST=1 next dev",
     "build": "next build",
     "start": "next start",
-    "typecheck": "next typegen && tsc --noEmit"
+    "start:test": "AHIA_TEST=1 next start",
+    "migrate": "node --import tsx scripts/migrate.mts",
+    "typecheck": "next typegen && tsc --noEmit",
+    "test": "node --conditions=react-server --import tsx --test tests/*.test.ts"
   },
   "dependencies": {
+    "@electric-sql/pglite": "^0.6.4",
     "@fontsource-variable/reddit-sans": "^5.3.1",
     "@fontsource/anton": "^5.3.1",
     "next": "^16.5.3",
+    "pg": "^8.23.1",
     "react": "^19.3.1",
     "react-dom": "^19.3.1",
+    "server-only": "^0.0.1",
     "simple-icons": "^16.41.0",
     "three": "^0.188.0"
   },
   "devDependencies": {
     "@types/node": "^22.20.8",
+    "@types/pg": "^8.23.1",
     "@types/react": "^19.3.4",
     "@types/react-dom": "^19.3.0",
     "@types/three": "^0.188.0",
+    "tsx": "^4.23.16",
     "typescript": "^5.9.3"
   }
 }

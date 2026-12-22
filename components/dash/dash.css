@@ -1,0 +1,91 @@
+.dash { transition: background 0.8s, color 0.8s; }
+.dash .card, .dash .steps > div { transition: background 0.8s, color 0.8s; }
+.sky { position: relative; overflow: hidden; color: #fff; background: #1a5fb8; height: 270px; }
+.sky.tall { height: 460px; }
+.day-sky, .night-sky { position: absolute; inset: 0; background: url('/img/sky.webp') 50% 0 / cover; }
+.night-sky { background-image: linear-gradient(#0c0b0a00 40%, #0c0b0a70), url('/img/stars.webp'); opacity: 0; transition: opacity 1.1s; }
+.night .night-sky { opacity: 1; }
+.cloud { position: absolute; max-width: none; transition: transform 1.6s var(--ease), opacity 0.9s; }
+.cloud.one { width: 900px; right: -140px; bottom: -110px; animation: drift 46s ease-in-out infinite alternate; }
+.cloud.two { width: 1300px; left: -260px; bottom: -330px; opacity: 0.9; animation: drift 70s ease-in-out infinite alternate-reverse; }
+.night .cloud { opacity: 0; transform: translateY(90px); }
+@keyframes drift { from { translate: -40px 0; } to { translate: 60px 0; } }
+.orb { position: absolute; right: 11%; top: 38%; width: 66px; height: 66px; border-radius: 50%; background: #fff; box-shadow: 0 0 60px 26px #ffffff90; transition: transform 1.2s var(--ease), opacity 0.8s; }
+.tall .orb { top: 62%; right: 5%; }
+.moon { background: #dde3f2; box-shadow: 0 0 40px 8px #ffffff40; transform: translateY(260px); opacity: 0; }
+.night .sun { transform: translateY(260px); opacity: 0; }
+.night .moon { transform: none; opacity: 1; }
+.dash-top { position: relative; z-index: 4; display: flex; align-items: center; justify-content: space-between; gap: 16px; padding: 20px var(--pad); }
+.day-night { display: flex; padding: 4px; border-radius: 99px; background: #ffffff33; -webkit-backdrop-filter: blur(12px); backdrop-filter: blur(12px); }
+.day-night button { width: 44px; height: 40px; border-radius: 99px; display: grid; place-items: center; transition: background 0.3s, color 0.3s; }
+.day-night [aria-pressed='true'] { background: #fff; color: var(--ink); }
+.sky-title { position: absolute; z-index: 1; left: var(--pad); right: var(--pad); top: 100px; animation: rise 0.8s var(--ease) both; }
+@keyframes rise { from { opacity: 0; transform: translateY(50px); } }
+.sky-title h1 { font-size: clamp(50px, 6vw, 88px); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; padding-bottom: 0.04em; }
+.tall .sky-title h1 { font-size: clamp(64px, 12vw, 180px); }
+.sky-title p { font-weight: 600; font-size: 18px; text-shadow: 0 1px 10px #0b2a5c80; }
+.sky-steps { position: absolute; z-index: 3; inset: auto 0 -1px; display: flex; align-items: flex-end; }
+.sky-steps i { flex: 1; height: calc(var(--n) * 8px); background: var(--bg); transition: background 0.8s; margin-right: -1px; }
+
+.dash-main { padding: 26px var(--pad) 70px; max-width: 1500px; margin: auto; display: grid; gap: 18px; }
+.cols { display: grid; gap: 18px; grid-template-columns: repeat(12, minmax(0, 1fr)); align-items: start; }
+.cols > * { grid-column: span 6; } .cols > .c4 { grid-column: span 4; } .cols > .c5 { grid-column: span 5; } .cols > .c7 { grid-column: span 7; } .cols > .c8 { grid-column: span 8; }
+.cols.even { align-items: stretch; }
+.dock { display: none; }
+.row.link { transition: transform 0.35s var(--spring); } .row.link:hover { transform: translateX(6px); }
+.empty { padding: 10px 0; }
+
+.steps { display: flex; align-items: flex-end; height: 200px; }
+.steps > div { flex: 1; min-width: 0; padding: 14px 18px; background: var(--so); display: flex; flex-direction: column; height: calc(50% + 50% * var(--n) / var(--of)); animation: grow 0.7s calc(var(--n) * 80ms) var(--ease) both; transform-origin: bottom; }
+@keyframes grow { from { transform: scaleY(0); } }
+.steps strong { font: 400 clamp(26px, 3.2vw, 46px) / 1.15 var(--big); }
+.steps span { font-weight: 600; font-size: 15px; line-height: 1.25; }
+.steps .y { background: var(--yel); color: var(--ink); } .steps .r { background: var(--red); color: #fff; } .steps .k { background: var(--ink); color: #fff; } .night .steps .k { background: var(--deep); }
+.bars { display: flex; align-items: flex-end; gap: 6px; height: 120px; margin: 22px 0 8px; }
+.bars i { flex: 1; background: var(--so); transform-origin: bottom; animation: grow 0.6s var(--ease) both; }
+.bars .now { background: var(--yel); }
+
+.wall { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 290px), 1fr)); gap: 18px; }
+.wall .card { padding: 0; overflow: hidden; display: flex; flex-direction: column; }
+.wall .photo { height: 210px; width: 100%; object-fit: cover; background: linear-gradient(var(--red), var(--deep)); display: grid; place-items: center; color: #fff; transition: transform 0.7s var(--ease); }
+.wall .card:hover .photo { transform: scale(1.05); }
+.wall .in { padding: 18px 20px 20px; position: relative; background: var(--cd); flex: 1; }
+.counts { display: grid; gap: 6px; margin-top: 12px; }
+.count { display: flex; align-items: center; gap: 10px; } .count span { flex: 1; } .count b { min-width: 28px; text-align: center; }
+.count button { width: 44px; height: 44px; display: grid; place-items: center; background: var(--so); border-radius: 4px; transition: transform 0.3s var(--spring); } .count button:active { transform: scale(0.86); }
+.count.out span, .count.out b { opacity: 0.55; }
+
+.talk { display: flex; flex-direction: column; gap: 10px; }
+.bubble { max-width: 78%; width: fit-content; background: var(--so); padding: 11px 15px; border-radius: 4px 14px 14px 14px; overflow-wrap: anywhere; }
+.bubble small { display: block; font-size: 14px; opacity: 0.72; margin-top: 2px; }
+.bubble.agent, .bubble.owner { margin-left: auto; background: var(--yel); color: var(--ink); border-radius: 14px 4px 14px 14px; }
+.bubble.event { margin: 4px auto; background: none; color: inherit; font-weight: 600; text-align: center; max-width: 100%; }
+.menu-tiles { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 270px), 1fr)); gap: 14px; }
+.menu-tiles a { min-height: 168px; display: flex; flex-direction: column; justify-content: space-between; transition: transform 0.4s var(--spring); } .menu-tiles a:hover { transform: translateY(-6px); }
+.look { position: relative; min-height: 600px; border-radius: 4px; overflow: hidden; color: #fff; background: center / cover; padding: 40px; }
+.look h2 { font-size: clamp(60px, 9vw, 140px); overflow-wrap: anywhere; }
+.test-note { display: flex; align-items: center; justify-content: space-between; gap: 14px 24px; flex-wrap: wrap; background: var(--ink); color: #fff; } .night .test-note { background: var(--deep); }
+.test-note .say.bad { color: #ffb4ab; }
+.test-note form { flex-direction: row; flex-wrap: wrap; align-items: center; }
+
+@media (max-width: 960px) {
+  .cols > *, .cols > .c4, .cols > .c5, .cols > .c7, .cols > .c8 { grid-column: 1 / -1; }
+  .glass-bar.top { display: none; }
+  .dash-main { padding: 18px 16px 120px; }
+  .dash .card { padding: 20px; }
+  .dash .wall .card { padding: 0; }
+  .sky { height: 236px; } .sky.tall { height: 370px; }
+  .sky-title { top: 86px; }
+  .day-sky { background-image: linear-gradient(#1a5fb8 45%, #1a5fb800), url('/img/sky.webp'); }
+  .tall .sky-title h1 { white-space: normal; }
+  .orb { width: 34px; height: 34px; right: 16px; top: 140px; } .tall .orb { width: 48px; height: 48px; right: 24px; top: 66%; }
+  .cloud.one { width: 520px; right: -190px; bottom: -70px; } .cloud.two { width: 700px; bottom: -170px; }
+  .glass-bar.dock { display: flex; position: fixed; z-index: 20; left: 12px; right: 12px; bottom: calc(12px + env(safe-area-inset-bottom)); justify-content: space-between; background: #0c0b0ad0; border-radius: 34px; }
+  .dock a { flex: 1; min-width: 0; flex-direction: column; justify-content: center; gap: 2px; min-height: 56px; padding: 0 4px; font-size: 13px; border-radius: 28px; }
+  .ui .wide-only { display: none; }
+  .test-note .grow { flex-basis: 100%; }
+  .steps { height: 176px; } .steps > div { padding: 12px 10px; } .steps span { font-size: 13.5px; }
+  .look { min-height: 480px; padding: 24px; }
+}
+.two { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; }
+.item-photo .photo-in { min-height: min(500px, 70vw); }

@@ -12,6 +12,17 @@ const PATHS = {
   chat: 'M4 5h16v11H11l-5 4v-4H4zM8 9.5h8M8 12.5h5',
   gift: 'M4 10h16v10H4zM12 10v10M12 10c-6 0-5-6-2-5 1 .4 2 3 2 5zM12 10c6 0 5-6 2-5-1 .4-2 3-2 5z',
   back: 'M4 9h10a5 5 0 0 1 0 10H8M8 5 4 9l4 4',
+  home: 'M5 20V11a7 7 0 0 1 14 0v9zM10 20v-5h4v5',
+  shop: 'M6 8h12l1 12H5zM9 11V7a3 3 0 0 1 6 0v4',
+  sun: 'M16 12a4 4 0 1 1-8 0 4 4 0 0 1 8 0M12 3v2M12 19v2M3 12h2M19 12h2M5.6 5.6 7 7M17 17l1.4 1.4M18.4 5.6 17 7M7 17l-1.4 1.4',
+  moon: 'M20 14.5A8 8 0 0 1 9.5 4 8 8 0 1 0 20 14.5z',
+  more: 'M4 7h16M4 12h16M4 17h16',
+  minus: 'M6 12h12',
+  shield: 'M12 3l8 3v6c0 5-4 8-8 9-4-1-8-4-8-9V6zM8.5 12l2.5 2.5L15.5 10',
+  link: 'M10 14a4 4 0 0 0 6 0l3-3a4 4 0 0 0-6-6l-1 1M14 10a4 4 0 0 0-6 0l-3 3a4 4 0 0 0 6 6l1-1',
+  chart: 'M4 20h16M6 20v-6h3v6M11 20V9h3v11M16 20V4h3v16',
+  cam: 'M3 8h4l2-3h6l2 3h4v11H3zM15.5 13a3.5 3.5 0 1 1-7 0 3.5 3.5 0 0 1 7 0',
+  user: 'M16 8a4 4 0 1 1-8 0 4 4 0 0 1 8 0M4 20a8 8 0 0 1 16 0',
   horn: 'M4 10v4h4l9 5V5l-9 5zM20 10v4',
 } as const;
 export type IconName = keyof typeof PATHS;

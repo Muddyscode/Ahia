@@ -13,7 +13,8 @@ import './storefront.css';
 
 const STEPS = [100, 72, 46, 22, 0, 0];
 
-export function Storefront({ shop }: { shop: Shop }) {
+/** The free demo. Real shops use shop-page.tsx. */
+export function DemoShop({ shop }: { shop: Shop }) {
   const [colour, setColour] = useState<Colour>(shop.colour);
   const [asking, setAsking] = useState<GoodsKey | null>(null);
   const { root, near, handlers } = useNear(GOODS_KEYS.length);
@@ -22,17 +23,15 @@ export function Storefront({ shop }: { shop: Shop }) {
   return (
     <main className="storefront" style={{ '--sc': c.main, '--sd': c.deep } as React.CSSProperties}>
       <div className="hero-shop">
-        {shop.demo && (
-          <div className="demo-bar">
-            <Link className="logo" href="/" aria-label="Back to Ahia"><Mark /></Link>
-            <span>Demo shop. Pick the seller’s colour</span>
-            <div className="colours" role="group" aria-label="Shop colour">
-              {(Object.keys(COLOURS) as Colour[]).map((k) => (
-                <button key={k} aria-label={COLOURS[k].name} aria-pressed={k === colour} style={{ '--x': COLOURS[k].main } as React.CSSProperties} onClick={() => setColour(k)} />
-              ))}
-            </div>
+        <div className="demo-bar">
+          <Link className="logo" href="/" aria-label="Back to Ahia"><Mark /></Link>
+          <span>Demo shop. Pick the seller’s colour</span>
+          <div className="colours" role="group" aria-label="Shop colour">
+            {(Object.keys(COLOURS) as Colour[]).map((k) => (
+              <button key={k} aria-label={COLOURS[k].name} aria-pressed={k === colour} style={{ '--x': COLOURS[k].main } as React.CSSProperties} onClick={() => setColour(k)} />
+            ))}
           </div>
-        )}
+        </div>
         {/* Remounted for each colour, so the new picture fades in. */}
         <img key={colour} src={`/img/s-${colour}-all.webp`} alt="Steps holding sneakers, a knit, a phone and a parcel" />
         <div className="hero-text">
@@ -61,7 +60,6 @@ export function Storefront({ shop }: { shop: Shop }) {
   );
 }
 
-/** A real shop opens the buyer's own chat app here. The demo shows what happens there. */
 function ChatPreview({ goods, onClose }: { goods: GoodsKey | null; onClose: () => void }) {
   const box = useRef<HTMLDialogElement>(null);
   const chat = DEMO_CHATS[goods ?? 'shoe'];
