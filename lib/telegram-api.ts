@@ -1,0 +1,59 @@
+import 'server-only';
+import { run } from './db';
+import { SITE_URL, TEST_MODE } from './env';
+import { naira } from './money';
+
+const BASE = process.env.TELEGRAM_API ?? 'https://api.telegram.org';
+type Result<T> = { ok: boolean; result: T; description?: string; parameters?: { retry_after?: number } };
+
+/** Calls the bot. The token is part of the address, so errors never repeat the address. */
+export async function telegram<T = unknown>(method: string, body: Record<string, unknown> | FormData, seconds = 20): Promise<T> {
+  for (let attempt = 0; ; attempt++) {
+    let wait = 1;
+    let problem: string;
+    try {
+      const form = body instanceof FormData;
+      const res = await fetch(`${BASE}/bot${process.env.TELEGRAM_BOT_TOKEN}/${method}`, {
+        method: 'POST', body: form ? body : JSON.stringify(body), headers: form ? undefined : { 'content-type': 'application/json' }, signal: AbortSignal.timeout(seconds * 1000),
+      });
+      const answer = (await res.json()) as Result<T>;
+      if (answer.ok) return answer.result;
+      problem = `${res.status} ${answer.description ?? ''}`;
+      if (res.status === 429) wait = Math.min(answer.parameters?.retry_after ?? 2, 20);
+      else if (res.status < 500) throw new TelegramRefused(`Telegram ${method}: ${problem}`);
+    } catch (e) {
+      if (e instanceof TelegramRefused) throw e;
+      problem = e instanceof Error ? e.name : 'no connection';
+    }
+    if (attempt >= 2) throw new Error(`Telegram ${method}: ${problem}`);
+    await new Promise((r) => setTimeout(r, wait * 1000));
+  }
+}
+class TelegramRefused extends Error {}
+
+const shared = globalThis as { ahiaBot?: Promise<string | null> };
+/** The bot's username, or null when there is no bot. */
+export function botName(): Promise<string | null> {
+  if (!process.env.TELEGRAM_BOT_TOKEN) return Promise.resolve(null);
+  return (shared.ahiaBot ??= telegram<{ username: string }>('getMe', {}).then((me) => me.username, () => { shared.ahiaBot = undefined; return null; }));
+}
+
+export async function sendTelegram(m: { body: string; order_id: string | null; shown: string[]; app_user: string; shop_id: string; shop: string }) {
+  for (const id of m.shown) {
+    const [p] = await run<{ bytes: Uint8Array<ArrayBuffer>; name: string }>('select p.bytes, i.name from photos p join items i on i.id = p.item_id where i.id = $1', [id]);
+    if (!p) continue;
+    const form = new FormData();
+    form.set('chat_id', m.app_user);
+    form.set('caption', p.name);
+    form.set('photo', new Blob([p.bytes], { type: 'image/jpeg' }), 'photo.jpg');
+    await telegram('sendPhoto', form);
+  }
+  // One bot serves every shop. If the buyer is with another shop now, say who is writing.
+  const [person] = await run<{ shop_id: string }>('select shop_id from telegram_people where person = $1', [m.app_user]);
+  const text = person && person.shop_id !== m.shop_id ? `${m.shop}: ${m.body}` : m.body;
+  const [order] = m.order_id ? await run<{ total: number; test: boolean }>(`select goods_total + delivery as total, test from orders where id = $1 and status = 'waiting'`, [m.order_id]) : [];
+  const button = order && (order.test && TEST_MODE
+    ? { text: `Pay ${naira(order.total)} (pretend)`, callback_data: `pay:${m.order_id}` }
+    : { text: `Pay ${naira(order.total)}`, url: `${SITE_URL}/pay/${m.order_id}` });
+  await telegram('sendMessage', { chat_id: m.app_user, text, ...(button && { reply_markup: { inline_keyboard: [[button]] } }) });
+}

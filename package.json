@@ -10,7 +10,7 @@
     "build": "next build",
     "start": "next start",
     "start:test": "AHIA_TEST=1 next start",
-    "migrate": "node --import tsx scripts/migrate.mts",
+    "migrate": "node --env-file-if-exists=.env --import tsx scripts/migrate.mts",
     "typecheck": "next typegen && tsc --noEmit",
     "test": "node --conditions=react-server --import tsx --test tests/*.test.ts"
   },

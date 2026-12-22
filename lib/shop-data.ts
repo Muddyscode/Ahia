@@ -1,6 +1,7 @@
 import 'server-only';
 import type { AppKey } from '@/components/icons';
 import { all, run, type Run } from './db';
+import { TEST_MODE } from './env';
 import { ahiaFee, paymentCharge } from './money';
 import { before, COUNTED, type OrderStatus } from './orders';
 import type { Colour } from './shops';
@@ -9,43 +10,60 @@ export type ShopRow = {
   id: string; owner_id: string; slug: string; name: string; line: string; place: string; sells: string[];
   colour: Colour; voice: 'friendly' | 'direct' | 'polished'; chat_app: AppKey; chat_handle: string;
   bank_name: string; bank_number: string; bank_holder: string; hold_money: boolean; ahia_pays_courier: boolean;
-  refund_wrong_item: 'refund' | 'exchange'; elsewhere: string; setup_step: number;
+  refund_wrong_item: 'refund' | 'exchange'; elsewhere: string; setup_step: number; pickup: boolean;
   opened_at: Date | null; paused_at: Date | null; stopped_at: Date | null; checked_at: Date | null; ahia_holds_money: boolean; created_at: Date;
 };
 export type Size = { size: string; left: number };
 export type ItemRow = { id: string; name: string; about: string; price: number; lowest: number; photo: string | null; sizes: Size[] };
 export type OrderRow = {
   id: string; number: number; buyer: string; phone: string; area: string; address: string; courier: string; gift: boolean;
-  goods_total: number; delivery: number; ahia_fee: number; payment_charge: number; status: OrderStatus; refund_reason: string;
+  goods_total: number; delivery: number; ahia_fee: number; payment_charge: number; status: OrderStatus; refund_reason: string; note: string;
   chat_id: string | null; test: boolean; paid_at: Date | null; app: AppKey | null;
   lines: { name: string; size: string; quantity: number; price: number; item_id: string; photo: string | null }[];
 };
-export type Area = { id: string; area: string; courier: string; charge: number };
+export type Area = { id: string; area: string; courier: string; charge: number; takes: string };
 export type Lesson = { id: string; question: string; answer: string | null; times_asked: number };
 
 const PHOTO = `(select '/photo/' || p.item_id || '?v=' || floor(extract(epoch from p.changed_at)) from photos p where p.item_id = i.id)`;
 
-export const itemsOf = (shopId: string, itemId?: string) =>
-  run<ItemRow>(
+/** Closes unpaid orders and puts their goods back on the shelf: the ones whose time is up, or all of one chat's. */
+export const releaseUnpaid = (q: Run = run, chatId: string | null = null) =>
+  q(
+    `with closed as (
+       update orders set status = 'cancelled' where status = 'waiting' and (hold_until < now() or chat_id = $1) returning id
+     ), back as (
+       select l.item_id, l.size, sum(l.quantity)::int as n from order_lines l join closed on closed.id = l.order_id group by 1, 2
+     )
+     update stock s set left_count = left_count + back.n from back where s.item_id = back.item_id and s.size = back.size`,
+    [chatId],
+  );
+
+export async function itemsOf(shopId: string, itemId?: string) {
+  await releaseUnpaid();
+  return run<ItemRow>(
     `select i.id, i.name, i.about, i.price, i.lowest, ${PHOTO} as photo,
        (select coalesce(json_agg(json_build_object('size', s.size, 'left', s.left_count) order by s.position, s.size), '[]') from stock s where s.item_id = i.id) as sizes
      from items i where i.shop_id = $1 and i.removed_at is null and ($2::uuid is null or i.id = $2) order by i.created_at`,
     [shopId, itemId ?? null],
   );
+}
 export const leftOf = (i: ItemRow) => i.sizes.reduce((t, s) => t + s.left, 0);
 
 export const ordersOf = (shopId: string, orderId?: string) =>
   run<OrderRow>(
-    `select o.*, c.app,
+    `select o.*, nullif(c.app, 'try') as app,
        (select json_agg(json_build_object('name', l.name, 'size', l.size, 'quantity', l.quantity, 'price', l.price, 'item_id', l.item_id,
           'photo', (select ${PHOTO} from items i where i.id = l.item_id))) from order_lines l where l.order_id = o.id) as lines
      from orders o left join chats c on c.id = o.chat_id
-     where o.shop_id = $1 and ($2::uuid is null or o.id = $2) order by o.created_at desc limit 200`,
+     where o.shop_id = $1 and ($2::uuid is null or o.id = $2) and o.status <> 'cancelled' order by o.created_at desc limit 200`,
     [shopId, orderId ?? null],
   );
-export const areasOf = (shopId: string) => run<Area>('select id, area, courier, charge from delivery_areas where shop_id = $1 order by created_at', [shopId]);
+export const areasOf = (shopId: string) => run<Area>('select id, area, courier, charge, takes from delivery_areas where shop_id = $1 order by created_at', [shopId]);
 export const lessonsOf = (shopId: string) =>
   run<Lesson>('select id, question, answer, times_asked from lessons where shop_id = $1 order by answer is not null, times_asked desc, created_at desc', [shopId]);
+
+/** On the live site, a seller's practice orders are not sales. */
+const REAL = TEST_MODE ? 'true' : 'not test';
 
 /** Days start at midnight in Lagos. */
 const TODAY = `date_trunc('day', now() at time zone 'Africa/Lagos') at time zone 'Africa/Lagos'`;
@@ -54,12 +72,12 @@ export async function today(shopId: string) {
   const [sums] = await run<{ sold: number; orders: number; fee: number; charge: number; courier: number }>(
     `select coalesce(sum(goods_total + delivery), 0)::int as sold, count(*)::int as orders, coalesce(sum(ahia_fee), 0)::int as fee,
        coalesce(sum(payment_charge), 0)::int as charge, coalesce(sum(delivery), 0)::int as courier
-     from orders where shop_id = $1 and status = any($2) and paid_at >= ${TODAY}`,
+     from orders where shop_id = $1 and ${REAL} and status = any($2) and paid_at >= ${TODAY}`,
     [shopId, COUNTED],
   );
   const hours = await run<{ hour: number; sold: number }>(
     `select extract(hour from paid_at at time zone 'Africa/Lagos')::int as hour, sum(goods_total + delivery)::int as sold
-     from orders where shop_id = $1 and status = any($2) and paid_at >= ${TODAY} group by 1`,
+     from orders where shop_id = $1 and ${REAL} and status = any($2) and paid_at >= ${TODAY} group by 1`,
     [shopId, COUNTED],
   );
   return { ...sums, hours };
@@ -69,14 +87,14 @@ export async function lastWeek(shopId: string) {
   const days = await run<{ day: string; sold: number }>(
     `select to_char(d, 'Dy') as day, coalesce(sum(o.goods_total + o.delivery), 0)::int as sold
      from generate_series(${TODAY} - interval '6 days', ${TODAY}, interval '1 day') d
-     left join orders o on o.shop_id = $1 and o.status = any($2) and o.paid_at >= d and o.paid_at < d + interval '1 day'
+     left join orders o on o.shop_id = $1 and ${REAL} and o.status = any($2) and o.paid_at >= d and o.paid_at < d + interval '1 day'
      group by d order by d`,
     [shopId, COUNTED],
   );
   const best = await run<{ name: string; sold: number; money: number }>(
     `select l.name, sum(l.quantity)::int as sold, sum(l.quantity * l.price)::int as money
      from order_lines l join orders o on o.id = l.order_id
-     where o.shop_id = $1 and o.status = any($2) and o.paid_at >= ${TODAY} - interval '6 days'
+     where o.shop_id = $1 and ${REAL} and o.status = any($2) and o.paid_at >= ${TODAY} - interval '6 days'
      group by l.name order by money desc limit 5`,
     [shopId, COUNTED],
   );
@@ -84,13 +102,14 @@ export async function lastWeek(shopId: string) {
 }
 
 export async function chatsOf(shopId: string) {
-  return run<{ id: string; app: AppKey; buyer: string; taken_over: boolean; last: string }>(
-    `select c.id, c.app, c.buyer, c.taken_over, coalesce((select body from messages m where m.chat_id = c.id order by id desc limit 1), '') as last
-     from chats c where c.shop_id = $1 order by c.changed_at desc limit 100`, [shopId]);
+  return run<{ id: string; app: AppKey; buyer: string; taken_over: boolean; stuck: boolean; last: string }>(
+    `select c.id, c.app, c.buyer, c.taken_over, c.stuck, coalesce((select body from messages m where m.chat_id = c.id order by id desc limit 1), '') as last
+     from chats c where c.shop_id = $1 and c.app <> 'try' order by c.changed_at desc limit 100`, [shopId]);
 }
 export const messagesOf = (shopId: string, chatId: string) =>
-  run<{ id: string; who: 'buyer' | 'agent' | 'owner' | 'event'; body: string; time: string }>(
-    `select m.id::text, m.who, m.body, to_char(m.at at time zone 'Africa/Lagos', 'HH24:MI') as time
+  run<{ id: string; who: 'buyer' | 'agent' | 'owner' | 'event'; body: string; time: string; failed: boolean; order_id: string | null; photos: string[] }>(
+    `select m.id::text, m.who, m.body, m.failed, m.order_id,
+       array(select ${PHOTO} from items i where i.id = any(m.shown) and exists (select 1 from photos p where p.item_id = i.id)) as photos, to_char(m.at at time zone 'Africa/Lagos', 'HH24:MI') as time
      from messages m join chats c on c.id = m.chat_id where c.shop_id = $1 and c.id = $2 order by m.id`, [shopId, chatId]);
 
 /** Moves an order on, only if it is in a status that allows it. Returns false when it was not. */
@@ -102,6 +121,8 @@ export async function moveOrder(shopId: string, orderId: string, to: OrderStatus
   );
   return moved.length > 0;
 }
+
+export const missedOf = (shopId: string) => run<{ what: string; times: number }>('select what, times from missed where shop_id = $1 order by times desc, what limit 8', [shopId]);
 
 export type Sale = {
   buyer: string; phone: string; address: string; app: AppKey; appUser: string; gift: boolean;

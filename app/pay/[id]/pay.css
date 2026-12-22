@@ -1,0 +1,10 @@
+.pay { display: grid; place-content: center; grid-template-columns: min(100%, 520px); padding: 20px 16px; }
+.bill { position: relative; overflow: hidden; background: linear-gradient(var(--sc), var(--sd)); color: #fff; padding: 28px 26px 110px; border-radius: 4px 4px 0 0; animation: bill-in 0.7s var(--ease) both; }
+@keyframes bill-in { from { opacity: 0; transform: translateY(40px); } }
+.bill .who { font-weight: 600; } .bill h1 { font-size: clamp(76px, 22vw, 132px); line-height: 1.1; }
+.stairs { position: absolute; inset: auto 0 -1px; display: flex; align-items: flex-end; }
+.stairs i { flex: 1; margin-right: -1px; height: calc(14px + var(--n) * 16px); background: var(--cd); transform-origin: bottom; animation: stair 0.5s calc(0.25s + var(--n) * 70ms) var(--ease) both; }
+@keyframes stair { from { transform: scaleY(0); } }
+.what { background: var(--cd); padding: 6px 26px 26px; border-radius: 0 0 4px 4px; }
+.what .pair:first-child { border-top: 0; } .what form { margin-top: 16px; } .what .card { background: var(--so); margin-top: 16px; }
+.what .btn { min-height: 60px; font-size: 18px; }

@@ -18,6 +18,15 @@ To see the admin pages, start it with your own number: `ADMIN_PHONES=+2348035550
 
 For a real database, copy `.env.example` to `.env`, fill in `DATABASE_URL` (any Postgres, such as Neon), and run `npm run migrate`. Sign-in codes cannot be sent outside test mode yet.
 
+## Switch on the agent
+
+Copy `.env.example` to `.env`, then fill in:
+
+1. `GEMINI_API_KEY`, from [Google AI Studio](https://aistudio.google.com/apikey). Then open More, Try it in the dashboard and play the buyer.
+2. `TELEGRAM_BOT_TOKEN`: write to @BotFather in Telegram, send `/newbot`, and copy the token it gives you. Shops that chose Telegram then open this bot from their shop page. One bot serves every shop, and the link tells it which one.
+
+Restart the site after changing `.env`. Nothing needs to be online: the site asks Telegram for new messages. In test mode the Pay button in the chat only pretends.
+
 ## What is here
 
 | Page | Where |
@@ -25,15 +34,18 @@ For a real database, copy `.env.example` to `.env`, fill in `DATABASE_URL` (any 
 | `/` landing page | `components/landing` |
 | `/shop/ziva-wears` demo shop, `/shop/...` each seller's own page | `components/shop` |
 | `/open` sign in and set up a shop, in 7 steps | `app/open` |
+| `/pay/...` one price, one button | `app/pay` |
 | `/dashboard` for sellers | `app/dashboard`, `components/dash` |
 | `/admin` for Ahia | `app/admin`, `components/admin` |
 
 - `db/` holds the tables, in plain Postgres. `lib/db.ts` is the only file that knows which database is used.
 - `lib/my-shop.ts` finds the signed-in owner's shop. Every dashboard page and change goes through it.
 - `lib/shop-data.ts` reads and changes shops. `recordPaidSale` takes the stock and records the order in one step.
+- `lib/agent/` is the seller: `prompt.ts` is how it talks, `rules.ts` checks every answer before it goes out, `answer.ts` runs the chat. The model writes the words; the code decides price, stock and payment.
+- `lib/payments.ts` keeps goods aside for 30 minutes and marks orders paid. Only a confirmed payment does that.
 - `lib/money.ts` holds the fee: 2% of the goods, from ₦100 to ₦5,000.
 
-Not connected yet: chat apps, the agent, Bachs payments, payouts and refunds of real money.
+Not connected yet: WhatsApp, Instagram, Bachs payments, payouts, refunds of real money, and running the shop by message.
 
 - `lib/turntable.ts` draws every turning 3D product with one shared renderer and falls back to a still picture.
 - `lib/chats.ts` holds the sample chats, and `components/chat-phone.tsx` plays them.

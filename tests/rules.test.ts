@@ -25,7 +25,7 @@ async function shopWithOneLeft() {
   const [s] = await run<{ id: string }>('insert into shops (owner_id, slug, name) values ($1, $2, $3) returning id', [o.id, 's' + Math.random(), 'Test']);
   const [i] = await run<{ id: string }>('insert into items (shop_id, name, price, lowest) values ($1, $2, 20000, 18500) returning id', [s.id, 'Sneakers']);
   await run(`insert into stock values ($1, '43', 0, 1)`, [i.id]);
-  const sale = { buyer: 'Bisi', phone: '', address: '', app: 'wa' as const, appUser: 'b', gift: false, itemId: i.id, size: '43', quantity: 1, price: 19000, area: { id: '', area: 'Lekki', courier: 'Musa', charge: 2500 }, test: true };
+  const sale = { buyer: 'Bisi', phone: '', address: '', app: 'wa' as const, appUser: 'b', gift: false, itemId: i.id, size: '43', quantity: 1, price: 19000, area: { id: '', area: 'Lekki', courier: 'Musa', charge: 2500, takes: '' }, test: true };
   return { shop: s.id, sale };
 }
 

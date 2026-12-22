@@ -22,7 +22,7 @@ export function ShopPage({ shop }: { shop: PublicShop }) {
           {shop.line && <p>{shop.line}</p>}
           {shop.closed
             ? <p><b>We are closed for now. Please come back soon.</b></p>
-            : <a className="btn white" href={chatLink(shop.app, shop.handle, `Hi ${shop.name}`)}><AppIcon app={shop.app} />Chat on {APP_NAMES[shop.app]}</a>}
+            : <a className="btn white" href={chatLink(shop, `Hi ${shop.name}`)}><AppIcon app={shop.app} />Chat on {APP_NAMES[shop.app]}</a>}
         </div>
         <div className="edge" aria-hidden="true">{STEPS.map((h, i) => <i key={i} style={{ '--h': h } as React.CSSProperties} />)}</div>
       </div>
@@ -34,7 +34,7 @@ export function ShopPage({ shop }: { shop: PublicShop }) {
               <b>{i.name}</b>
               <div className="price">{naira(i.price)}</div>
               <div className="left">{i.left === 'none' ? 'Finished for now' : i.sizes.length ? `Sizes ${i.sizes.join(', ')}` : i.left === 'last' ? 'Last one' : 'In stock'}</div>
-              {!shop.closed && i.left !== 'none' && <a className="btn" href={chatLink(shop.app, shop.handle, `Hi, I want the ${i.name} (${naira(i.price)}).`)}>Ask or buy</a>}
+              {!shop.closed && i.left !== 'none' && <a className="btn" href={chatLink(shop, `Hi, I want the ${i.name} (${naira(i.price)}).`, i.id)}>Ask or buy</a>}
             </div>
           </article>
         ))}

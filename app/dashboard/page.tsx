@@ -6,13 +6,13 @@ import { Form } from '@/components/ui/form';
 import { TEST_MODE } from '@/lib/env';
 import { naira } from '@/lib/money';
 import { myShop } from '@/lib/my-shop';
-import { areasOf, itemsOf, leftOf, lessonsOf, ordersOf, today } from '@/lib/shop-data';
+import { areasOf, chatsOf, itemsOf, leftOf, lessonsOf, ordersOf, today } from '@/lib/shop-data';
 import { pretendSale } from './actions';
 
 export default async function TodayPage({ searchParams }: { searchParams: Promise<{ new?: string }> }) {
   const shop = await myShop();
-  const [sums, orders, items, areas, lessons, { new: justOpened }] = await Promise.all([
-    today(shop.id), ordersOf(shop.id), itemsOf(shop.id), areasOf(shop.id), lessonsOf(shop.id), searchParams]);
+  const [sums, chats, orders, items, areas, lessons, { new: justOpened }] = await Promise.all([
+    today(shop.id), chatsOf(shop.id), ordersOf(shop.id), itemsOf(shop.id), areasOf(shop.id), lessonsOf(shop.id), searchParams]);
 
   const refunds = orders.filter((o) => o.status === 'refund_asked');
   const pack = orders.filter((o) => o.status === 'paid').length;
@@ -20,9 +20,10 @@ export default async function TodayPage({ searchParams }: { searchParams: Promis
   const low = items.filter((i) => leftOf(i) <= 2);
   const needs: [IconName, string, string, string][] = [
     ...refunds.map((o): [IconName, string, string, string] => ['back', `Refund ${naira(o.goods_total + o.delivery)} to ${o.buyer}?`, o.refund_reason || 'They asked for their money back.', '/dashboard/refunds']),
+    ...chats.filter((c) => c.stuck).slice(0, 3).map((c): [IconName, string, string, string] => ['chat', `${c.buyer || 'A buyer'} is waiting for a reply`, 'Ahia could not answer this one.', `/dashboard/chats?id=${c.id}`]),
     ...(pack ? [['box', `${pack} ${pack === 1 ? 'order' : 'orders'} to pack`, 'Paid and confirmed.', '/dashboard/orders'] as [IconName, string, string, string]] : []),
     ...(unknown ? [['chat', `${unknown} ${unknown === 1 ? 'question' : 'questions'} it could not answer`, 'Answer once and it remembers.', '/dashboard/teach'] as [IconName, string, string, string]] : []),
-    ...(areas.length ? [] : [['bike', 'Where do you deliver?', 'Until you say, buyers can only pick up.', '/dashboard/delivery'] as [IconName, string, string, string]]),
+    ...(areas.length ? [] : [['bike', 'Where do you deliver?', 'Ahia needs your areas and charges.', '/dashboard/delivery'] as [IconName, string, string, string]]),
   ];
   const hour = Number(new Intl.DateTimeFormat('en-GB', { hour: '2-digit', hourCycle: 'h23', timeZone: 'Africa/Lagos' }).format(new Date()));
   const first = Math.min(8, hour, ...sums.hours.map((h) => h.hour));

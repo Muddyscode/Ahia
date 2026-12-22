@@ -33,6 +33,7 @@ export default async function OrderPage({ params }: { params: Promise<{ id: stri
               <div className="row" key={l.item_id + l.size}><Thumb src={l.photo} size={84} /><span className="grow"><b>{l.name}{sizeText(l.size)}</b><span className="muted">{l.quantity} at {naira(l.price)}</span></span></div>
             ))}
             {order.gift && <p className="pair"><span>It is a gift</span><b>Leave the price off</b></p>}
+            {order.note && <p className="pair"><span>{order.note}</span></p>}
             {next && (
               <Form action={advance}>
                 <input type="hidden" name="id" value={order.id} /><input type="hidden" name="to" value={next[0]} />
@@ -51,7 +52,7 @@ export default async function OrderPage({ params }: { params: Promise<{ id: stri
           <section className="card">
             <div className="between"><h2>Payment</h2><StatusTag status={order.status} /></div>
             <div className="sum">{naira(orderTotal(order))}</div>
-            <p className="row"><Icon name="shield" /><b>{order.test ? 'Pretend payment, for testing' : 'Confirmed by Bachs'}</b></p>
+            <p className="row"><Icon name="shield" /><b>{order.status === 'waiting' ? 'Not paid yet. We keep the goods aside for 30 minutes' : order.test ? 'Pretend payment, for testing' : 'Confirmed by Bachs'}</b></p>
             <div className="pair"><span>Goods</span><span>{naira(order.goods_total)}</span></div>
             <div className="pair"><span>Delivery</span><span>{naira(order.delivery)}</span></div>
           </section>

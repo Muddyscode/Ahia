@@ -2,8 +2,11 @@
 import { randomInt } from 'node:crypto';
 import { cookies } from 'next/headers';
 import { redirect } from 'next/navigation';
+import { after } from 'next/server';
 import { revalidatePath } from 'next/cache';
 import type { Answer } from '@/components/ui/form';
+import { answer, passOn, tellWaiting } from '@/lib/agent/answer';
+import { AGENT_ON } from '@/lib/agent/gemini';
 import { signOut } from '@/lib/auth';
 import { run } from '@/lib/db';
 import { TEST_MODE } from '@/lib/env';
@@ -11,7 +14,8 @@ import { readItem, saveItem } from '@/lib/items';
 import { naira, readMoney } from '@/lib/money';
 import { myShop, SHOP_COOKIE, shopsOf } from '@/lib/my-shop';
 import { readPhone } from '@/lib/phone';
-import { areasOf, itemsOf, moveOrder, recordPaidSale } from '@/lib/shop-data';
+import { CAN_SEND, deliver } from '@/lib/send';
+import { areasOf, itemsOf, messagesOf, moveOrder, recordPaidSale, releaseUnpaid } from '@/lib/shop-data';
 import { COLOURS } from '@/lib/shops';
 
 const UUID = /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/;
@@ -53,6 +57,7 @@ export async function changeCount(d: FormData) {
   await run(
     `update stock s set left_count = greatest(0, left_count + $4) from items i
      where i.id = s.item_id and i.shop_id = $1 and s.item_id = $2 and s.size = $3`, [shop.id, id(d), text(d, 'size', 20), by]);
+  if (by > 0) after(() => tellWaiting(shop.id));
   fresh();
 }
 export async function saveStockItem(_: Answer, d: FormData): Promise<Answer> {
@@ -62,6 +67,7 @@ export async function saveStockItem(_: Answer, d: FormData): Promise<Answer> {
   const old = text(d, 'id') ? id(d) : undefined;
   const saved = await saveItem(shop.id, item, old);
   if (!saved) return { error: 'This item is no longer in your shop.' };
+  after(() => tellWaiting(shop.id));
   fresh();
   if (!old) redirect('/dashboard/stock');
   return { done: 'Saved. Your shop page shows it now.' };
@@ -80,7 +86,7 @@ export async function addArea(_: Answer, d: FormData): Promise<Answer> {
   const charge = readMoney(text(d, 'charge') || '0');
   if (!area) return { error: 'Which area?' };
   if (charge === null) return { error: 'Write the charge in naira, such as 2,500.' };
-  await run('insert into delivery_areas (shop_id, area, courier, charge) values ($1, $2, $3, $4)', [shop.id, area, text(d, 'courier', 60), charge]);
+  await run('insert into delivery_areas (shop_id, area, courier, charge, takes) values ($1, $2, $3, $4, $5)', [shop.id, area, text(d, 'courier', 60), charge, text(d, 'takes', 80)]);
   fresh();
   return { done: `${area} added.` };
 }
@@ -102,6 +108,7 @@ export async function flip(d: FormData) {
   const which = text(d, 'which');
   if (which === 'hold') await run('update shops set hold_money = not hold_money where id = $1', [shop.id]);
   if (which === 'courier') await run('update shops set ahia_pays_courier = not ahia_pays_courier where id = $1', [shop.id]);
+  if (which === 'pickup') await run('update shops set pickup = not pickup where id = $1', [shop.id]);
   if (which === 'pause') await run('update shops set paused_at = case when paused_at is null then now() end where id = $1', [shop.id]);
   fresh();
 }
@@ -109,13 +116,16 @@ export async function flip(d: FormData) {
 /* ---------- teaching ---------- */
 export async function teach(_: Answer, d: FormData): Promise<Answer> {
   const shop = await myShop();
-  const answer = text(d, 'answer', 600);
-  if (!answer) return { error: 'Write the answer you would give.' };
-  if (text(d, 'id')) await run('update lessons set answer = $3 where id = $2 and shop_id = $1', [shop.id, id(d), answer]);
+  const reply = text(d, 'answer', 600);
+  if (!reply) return { error: 'Write the answer you would give.' };
+  if (text(d, 'id')) {
+    await run('update lessons set answer = $3 where id = $2 and shop_id = $1', [shop.id, id(d), reply]);
+    after(() => passOn(shop.id, id(d)));
+  }
   else {
     const question = text(d, 'question', 200);
     if (!question) return { error: 'What would a buyer ask?' };
-    await run('insert into lessons (shop_id, question, answer) values ($1, $2, $3)', [shop.id, question, answer]);
+    await run('insert into lessons (shop_id, question, answer) values ($1, $2, $3)', [shop.id, question, reply]);
   }
   fresh();
   return { done: 'Saved for good.' };
@@ -158,6 +168,65 @@ export async function switchShop(d: FormData) {
 export async function leave() {
   await signOut();
   redirect('/');
+}
+
+/* ---------- chats ---------- */
+/** The owner takes a chat from Ahia, or gives it back. */
+export async function takeOver(d: FormData) {
+  const shop = await myShop();
+  const [chat] = await run<{ id: string; taken_over: boolean }>('update chats set taken_over = not taken_over, stuck = false where id = $1 and shop_id = $2 returning id, taken_over', [id(d), shop.id]);
+  if (chat && !chat.taken_over) after(() => answer(chat.id));
+  fresh();
+}
+export async function writeToBuyer(_: Answer, d: FormData): Promise<Answer> {
+  const shop = await myShop();
+  const body = text(d, 'body', 1500);
+  if (!body) return { error: 'Write something first.' };
+  const [chat] = await run<{ id: string; app: string }>('select id, app from chats where id = $1 and shop_id = $2', [id(d), shop.id]);
+  if (!chat || !CAN_SEND(chat.app)) return { error: 'We cannot write to this app yet.' };
+  const [m] = await run<{ id: string }>(`insert into messages (chat_id, who, body) values ($1, 'owner', $2) returning id::text`, [chat.id, body]);
+  // Your own words answer everything that came before them.
+  await run('update chats set answered_id = $2, stuck = false, changed_at = now() where id = $1', [chat.id, m.id]);
+  const sent = await deliver(m.id);
+  fresh();
+  if (!sent) return { error: 'It did not go through. It is saved below, so you can send it again.' };
+}
+export async function sendAgain(d: FormData) {
+  const shop = await myShop();
+  const [m] = await run<{ id: string }>('select m.id::text from messages m join chats c on c.id = m.chat_id where m.id = $1 and c.shop_id = $2 and m.failed', [Number(text(d, 'message')) || 0, shop.id]);
+  if (m) await deliver(m.id);
+  fresh();
+}
+export async function tryAnswering(d: FormData) {
+  const shop = await myShop();
+  const [chat] = await run<{ id: string }>('select id from chats where id = $1 and shop_id = $2', [id(d), shop.id]);
+  if (chat) await answer(chat.id, { pause: 0 });
+  fresh();
+}
+
+/* ---------- trying your own agent ---------- */
+/** The owner plays the buyer. This chat never reaches a real buyer. */
+export async function practise(_: Answer, d: FormData): Promise<Answer> {
+  const shop = await myShop();
+  if (!AGENT_ON) return { error: 'Ahia needs its Google key before it can answer.' };
+  const body = text(d, 'body', 1500);
+  if (!body) return { error: 'Write what a buyer would write.' };
+  const [chat] = await run<{ id: string }>(
+    `insert into chats (shop_id, app, app_user) values ($1, 'try', 'owner') on conflict (shop_id, app, app_user) do update set changed_at = now() returning id`, [shop.id]);
+  await run(`insert into messages (chat_id, who, body) values ($1, 'buyer', $2)`, [chat.id, body]);
+  await answer(chat.id, { pause: 0 });
+  const last = (await messagesOf(shop.id, chat.id)).at(-1);
+  fresh();
+  if (last?.who === 'buyer') return { error: 'It could not answer just now. Your message is saved, so send another to try again.' };
+}
+export async function practiseAgain() {
+  const shop = await myShop();
+  const [chat] = await run<{ id: string }>(`select id from chats where shop_id = $1 and app = 'try'`, [shop.id]);
+  if (chat) {
+    await releaseUnpaid(run, chat.id);
+    await run('delete from chats where id = $1', [chat.id]);
+  }
+  fresh();
 }
 
 /* ---------- pretend sales, in test mode only ---------- */
