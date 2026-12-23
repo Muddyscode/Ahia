@@ -22,3 +22,10 @@ export async function deliver(messageId: string) {
 }
 /** The apps we can really write to today. */
 export const CAN_SEND = (app: string) => app === 'tg' && Boolean(process.env.TELEGRAM_BOT_TOKEN);
+
+/** Something fixed that a buyer should know, such as "Your order is on its way". Goes out even when the owner has the chat. */
+export async function sayToBuyer(chatId: string, body: string) {
+  const [m] = await run<{ id: string }>(`insert into messages (chat_id, who, body) values ($1, 'agent', $2) returning id::text`, [chatId, body]);
+  await run('update chats set changed_at = now() where id = $1', [chatId]);
+  return deliver(m.id);
+}

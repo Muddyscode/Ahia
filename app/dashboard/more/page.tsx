@@ -3,8 +3,9 @@ import { Icon, type IconName } from '@/components/icons';
 import { DashPage } from '@/components/dash/page';
 
 const PLACES: [string, IconName, string, string][] = [
+  ['text', 'chat', 'Text Ahia', 'Run your shop by message'],
   ['try', 'horn', 'Try it', 'Play the buyer and hear it sell'],
-  ['teach', 'chat', 'Teach it', 'Answers it should know by heart'],
+  ['teach', 'tick', 'Teach it', 'Answers it should know by heart'],
   ['delivery', 'bike', 'Delivery', 'Your couriers and your charges'],
   ['refunds', 'back', 'Refunds', 'Who asked, and your answer'],
   ['reports', 'chart', 'The week', 'What sold, and how much'],

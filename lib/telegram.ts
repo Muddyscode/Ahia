@@ -3,6 +3,7 @@ import { answer } from './agent/answer';
 import { run } from './db';
 import { TEST_MODE } from './env';
 import { confirmPayment } from './payments';
+import { connectTelegram, ownerOf, readOwner } from './owner/chat';
 import { telegram } from './telegram-api';
 
 type Person = { id: number; first_name?: string; last_name?: string };
@@ -41,6 +42,11 @@ export async function receive(u: Update): Promise<Later> {
   const m = u.message;
   if (!m?.from || m.chat.type !== 'private') return null;
   const person = String(m.from.id);
+  const owners = /^\/start owner_([0-9a-f]{32})\s*$/.exec(m.text ?? '');
+  if (owners) {
+    const owner = await connectTelegram(owners[1], person);
+    return owner ? null : say(person, 'That link is too old, or it was used already. Get a new one on your dashboard.');
+  }
   const start = /^\/start(?:\s+([A-Za-z0-9_-]+))?\s*$/.exec(m.text ?? '');
   if (start) {
     // The link on a shop page: the shop's name, and the item they tapped if any.
@@ -55,7 +61,15 @@ export async function receive(u: Update): Promise<Later> {
     return () => answer(chat, { pause: 0 });
   }
 
+  if (/^\/manage\b/.test(m.text ?? '')) {
+    // Owners who opened a shop as a buyer come back to their own desk with this.
+    await run('delete from telegram_people where person = $1', [person]);
+    return say(person, (await ownerOf(person)) ? 'You are back with your own shop. What should I do?' : 'Connect your shop from your dashboard first.');
+  }
+
   const [now] = await run<{ shop_id: string }>('select shop_id from telegram_people where person = $1', [person]);
+  const owner = now ? null : await ownerOf(person);
+  if (owner) return readOwner(owner, m.text ?? '', `${person}:${m.message_id}`);
   if (!now) return say(person, 'Hello! Open the link of the shop you want, and we will take it from there.');
   const chat = await chatWith(now.shop_id, person, m.from);
   const text = m.text ?? ['[The buyer sent something that is not text, such as a picture or a voice note. You cannot see it.]', m.caption].filter(Boolean).join(' ');

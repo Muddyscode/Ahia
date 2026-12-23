@@ -1,4 +1,5 @@
 import 'server-only';
+import { TYPES, type OwnerAnswer } from '@/lib/owner/rules';
 import type { Answered } from './rules';
 
 const BASE = process.env.GEMINI_API ?? 'https://generativelanguage.googleapis.com';
@@ -21,19 +22,29 @@ const ANSWER = shape({
       buyer_name: text, area: text, address: text, phone: text, receiver: text, gift: flag, note: text, when: text,
     }), type: ['object', 'null'],
   },
-  send_payment: flag, ask_owner: { type: ['string', 'null'] },
+  send_payment: flag, ask_owner: { type: ['string', 'null'] }, refund: { ...shape({ order: { type: 'integer' }, reason: text }), type: ['object', 'null'] },
+});
+
+const word = (...options: string[]) => ({ type: 'string', enum: options });
+const OWNER_ANSWER = shape({
+  changes: listOf(shape({
+    type: word(...TYPES), shop: text, id: text, size: text, how: word('set', 'add', 'percent'), number: { type: 'integer' }, name: text, about: text,
+    price: { type: 'integer' }, lowest: { type: 'integer' }, sizes: listOf(shape({ size: text, left: { type: 'integer' } })), question: text, text, takes: text,
+    on: flag, to: word('packed', 'on_the_way', 'delivered'),
+  }, ['type'])),
+  report: { type: ['string', 'null'], enum: ['today', 'week', null] }, reply: text,
 });
 
 type Reply = { candidates?: { content?: { parts?: { text?: string; thought?: boolean }[] }; finishReason?: string }[]; error?: { message?: string } };
 
-async function askOne(model: string, prompt: string): Promise<Answered> {
+async function askOne<T>(model: string, prompt: string, schema: object): Promise<T> {
   const res = await fetch(`${BASE}/v1beta/models/${model}:generateContent`, {
     method: 'POST',
     headers: { 'content-type': 'application/json', 'x-goog-api-key': process.env.GEMINI_API_KEY! },
     signal: AbortSignal.timeout(20_000),
     body: JSON.stringify({
       contents: [{ role: 'user', parts: [{ text: prompt }] }],
-      generationConfig: { responseMimeType: 'application/json', responseJsonSchema: ANSWER, thinkingConfig: { thinkingLevel: 'low' } },
+      generationConfig: { responseMimeType: 'application/json', responseJsonSchema: schema, thinkingConfig: { thinkingLevel: 'low' } },
     }),
   });
   const body = (await res.json().catch(() => ({}))) as Reply;
@@ -43,7 +54,7 @@ async function askOne(model: string, prompt: string): Promise<Answered> {
   return JSON.parse(answer);
 }
 
-export async function askGemini(prompt: string): Promise<Answered> {
+async function askAny<T>(prompt: string, schema: object): Promise<T> {
   if (!AGENT_ON) throw new Error('GEMINI_API_KEY is not set');
   let problem: unknown;
   // Google is sometimes too busy for a few seconds. A slow answer is better than none.
@@ -52,7 +63,7 @@ export async function askGemini(prompt: string): Promise<Answered> {
     if (wait) await new Promise((r) => setTimeout(r, wait * 1000));
     for (const model of MODELS) {
       try {
-        return await askOne(model.trim(), prompt);
+        return await askOne<T>(model.trim(), prompt, schema);
       } catch (e) {
         problem = e;
         console.error('Agent:', e instanceof Error ? e.message : e);
@@ -61,3 +72,7 @@ export async function askGemini(prompt: string): Promise<Answered> {
   }
   throw problem;
 }
+/** For chats with buyers. */
+export const askGemini = (prompt: string) => askAny<Answered>(prompt, ANSWER);
+/** For the owner's own chat. */
+export const askForOwner = (prompt: string) => askAny<OwnerAnswer>(prompt, OWNER_ANSWER);

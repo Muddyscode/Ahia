@@ -10,6 +10,7 @@ npm run dev        # http://localhost:3000, in test mode
 npm test
 npm run typecheck
 npm run live       # plays test chats on Google's real models, about 4 minutes on the free plan
+npm run live:owner # the same, for an owner running two shops by message
 npm run build
 ```
 
@@ -25,6 +26,8 @@ Copy `.env.example` to `.env`, then fill in:
 
 1. `GEMINI_API_KEY`, from [Google AI Studio](https://aistudio.google.com/apikey). Then open More, Try it in the dashboard and play the buyer.
 2. `TELEGRAM_BOT_TOKEN`: write to @BotFather in Telegram, send `/newbot`, and copy the token it gives you. Shops that chose Telegram then open this bot from their shop page. One bot serves every shop, and the link tells it which one.
+
+To run your shop from Telegram, open More, Text Ahia and connect your own Telegram.
 
 Restart the site after changing `.env`. Nothing needs to be online: the site asks Telegram for new messages. In test mode the Pay button in the chat only pretends.
 
@@ -43,10 +46,11 @@ Restart the site after changing `.env`. Nothing needs to be online: the site ask
 - `lib/my-shop.ts` finds the signed-in owner's shop. Every dashboard page and change goes through it.
 - `lib/shop-data.ts` reads and changes shops. `recordPaidSale` takes the stock and records the order in one step.
 - `lib/agent/` is the seller: `prompt.ts` is how it talks, `rules.ts` checks every answer before it goes out, `answer.ts` runs the chat. The model writes the words; the code decides price, stock and payment.
+- `lib/owner/` is the owner's own chat, for running every shop they have by message. The model works out what they want; `rules.ts` checks it against the records and what the owner really wrote; `chat.ts` does it and writes what changed. Refunds, removals and big price cuts wait for a YES that only code can accept. `news.ts` writes reports and alerts, with no model.
 - `lib/payments.ts` keeps goods aside for 30 minutes and marks orders paid. Only a confirmed payment does that.
 - `lib/money.ts` holds the fee: 2% of the goods, from ₦100 to ₦5,000.
 
-Not connected yet: WhatsApp, Instagram, Bachs payments, payouts, refunds of real money, and running the shop by message.
+Not connected yet: WhatsApp, Instagram, Bachs payments, payouts, and refunds of real money. Alerts and the end-of-day report run on a timer inside the site, so a host that sleeps between visits needs a scheduled call to `tellOwners`.
 
 - `lib/turntable.ts` draws every turning 3D product with one shared renderer and falls back to a still picture.
 - `lib/chats.ts` holds the sample chats, and `components/chat-phone.tsx` plays them.

@@ -4,11 +4,11 @@ import { all, run } from '@/lib/db';
 import { TEST_MODE } from '@/lib/env';
 import { naira } from '@/lib/money';
 import { openOrder, SoldOut } from '@/lib/payments';
-import { deliver } from '@/lib/send';
+import { deliver, sayToBuyer } from '@/lib/send';
 import { areasOf, itemsOf, releaseUnpaid, type ShopRow } from '@/lib/shop-data';
 import { askGemini } from './gemini';
 import { buyerPrompt } from './prompt';
-import { byCode, haggleAfter, picturesIn, think, type Answered, type Ask, type Draft, type Haggle, type View } from './rules';
+import { byCode, haggleAfter, picturesIn, REFUNDABLE, think, type Answered, type Ask, type Draft, type Haggle, type View } from './rules';
 
 type ChatRow = { id: string; shop_id: string; app: AppKey | 'try'; buyer: string; haggle: Record<string, Haggle>; draft: Draft | null; answered_id: string; taken_over: boolean };
 type Message = { id: string; who: 'buyer' | 'agent' | 'owner' | 'event'; body: string; shown: string[]; order_id: string | null };
@@ -65,9 +65,10 @@ function save(chat: ChatRow, v: View, out: Answered, seen: string) {
         test: TEST_MODE || chat.app === 'try',
       });
     }
-    for (const what of words(out.missing)) await q('insert into missed (shop_id, what) values ($1, $2) on conflict (shop_id, what) do update set times = missed.times + 1', [v.shop.id, what]);
+    for (const what of words(out.missing)) await q('insert into missed (shop_id, what) values ($1, $2) on conflict (shop_id, what) do update set times = missed.times + 1, last_at = now()', [v.shop.id, what]);
     for (const w of (Array.isArray(out.tell_when_back) ? out.tell_when_back : []).slice(0, 5))
       if (w?.what) await q('insert into waits (chat_id, what, item_id, size) values ($1, $2, $3, $4) on conflict do nothing', [chat.id, String(w.what).slice(0, 80), byCode(v, w.id)?.id ?? null, String(w.option ?? '').slice(0, 20)]);
+    if (out.refund) await q(`update orders set status = 'refund_asked', refund_reason = $3 where chat_id = $1 and number = $2 and status = any($4)`, [chat.id, Number(out.refund.order), String(out.refund.reason).trim().slice(0, 300), REFUNDABLE]);
     if (out.ask_owner) {
       const question = String(out.ask_owner).slice(0, 300);
       const [old] = await q<{ id: string }>('update lessons set times_asked = times_asked + 1 where shop_id = $1 and answer is null and lower(question) = lower($2) returning id', [v.shop.id, question]);
@@ -76,7 +77,7 @@ function save(chat: ChatRow, v: View, out: Answered, seen: string) {
     }
     const [m] = await q<{ id: string }>(`insert into messages (chat_id, who, body, shown, order_id) values ($1, 'agent', $2, $3, $4) returning id::text`,
       [chat.id, out.reply.trim(), picturesIn(v, out).map((i) => i.id), orderId]);
-    await q('update chats set haggle = $2, draft = coalesce($3, draft), buyer = $4, answered_id = $5, stuck = false, changed_at = now() where id = $1',
+    await q('update chats set haggle = $2, draft = coalesce($3, draft), buyer = $4, answered_id = $5, stuck = false, tries = 0, changed_at = now() where id = $1',
       [chat.id, JSON.stringify(haggleAfter(v, out)), o ? JSON.stringify(o) : null, String(o?.buyer_name || chat.buyer).slice(0, 60), seen]);
     return m.id;
   });
@@ -85,7 +86,7 @@ function save(chat: ChatRow, v: View, out: Answered, seen: string) {
 /** Says something fixed, with no model. */
 async function sayPlain(chatId: string, body: string, seen: string) {
   const [m] = await run<{ id: string }>(`insert into messages (chat_id, who, body) values ($1, 'agent', $2) returning id::text`, [chatId, body]);
-  await run('update chats set answered_id = $2, stuck = false, changed_at = now() where id = $1', [chatId, seen]);
+  await run('update chats set answered_id = $2, stuck = false, tries = 0, changed_at = now() where id = $1', [chatId, seen]);
   return m.id;
 }
 
@@ -133,7 +134,7 @@ export async function answer(chatId: string, { ask = askGemini, pause = 1500 }: 
     } catch (e) {
       failed = true;
       console.error('Agent could not answer:', e instanceof Error ? e.message : e);
-      await run('update chats set stuck = true, changed_at = now() where id = $1', [chatId]);
+      await run('update chats set stuck = true, tries = tries + 1, changed_at = now() where id = $1', [chatId]);
     } finally {
       await run('update chats set busy_until = null where id = $1', [chatId]);
     }
@@ -142,6 +143,14 @@ export async function answer(chatId: string, { ask = askGemini, pause = 1500 }: 
     const [more] = await run(`select 1 from messages m join chats c on c.id = m.chat_id where c.id = $1 and m.id > c.answered_id and m.who in ('buyer', 'event') limit 1`, [chatId]);
     if (!more) return;
   }
+}
+
+/** After this many failures in a row, the owner is told. */
+export const MOST_TRIES = 4;
+/** Google is sometimes busy for a minute or two. A buyer should not have to write again because of it. */
+export async function tryStuck(tools: Tools = { pause: 0 }) {
+  const stuck = await run<{ id: string }>(`select id from chats where stuck and not taken_over and tries < $1 and changed_at < now() - interval '15 seconds' and changed_at > now() - interval '1 day' limit 20`, [MOST_TRIES]);
+  for (const { id } of stuck) await answer(id, tools);
 }
 
 /** The owner has answered a question. Everyone who asked gets it, in the shop's own words. */
@@ -167,9 +176,6 @@ export async function tellWaiting(shopId: string) {
     const wanted = plain(w.what);
     const item = items.find((i) => (w.item_id ? i.id === w.item_id : wanted.length > 0 && wanted.every((x) => plain(i.name).includes(x))) && i.sizes.some((s) => s.left > 0 && (!w.size || s.size === w.size)));
     if (!item || !(await run('delete from waits where id = $1 returning id', [w.id])).length) continue;
-    const [m] = await run<{ id: string }>(`insert into messages (chat_id, who, body) values ($1, 'agent', $2) returning id::text`,
-      [w.chat_id, `The ${item.name}${w.size ? ` in size ${w.size}` : ''} you asked for is in now, ${naira(item.price)}. Do you still want it?`]);
-    await run('update chats set changed_at = now() where id = $1', [w.chat_id]);
-    await deliver(m.id);
+    await sayToBuyer(w.chat_id, `The ${item.name}${w.size ? ` in size ${w.size}` : ''} you asked for is in now, ${naira(item.price)}. Do you still want it?`);
   }
 }

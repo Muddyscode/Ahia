@@ -251,7 +251,7 @@ test('Pidgin only for buyers who write it', async () => {
   const { inPidgin, soundsWrong } = await import('../lib/agent/rules');
   const chat = (...lines: string[]) => inPidgin(lines.map((body) => ({ who: 'buyer', body })));
   for (const c of [['how much is the ankara dress'], ['abeg do you have this in blue please'], ['I don’t want it, don\'t send'], ['wetin dey ground', 'do you have it in size 43 or bigger please', 'please send the red one']]) assert.equal(chat(...c), false, c[0]);
-  for (const c of [['how far'], ['wetin dey ground', '43'], ['show me any other thing wey una get'], ['how far', '3 Herbert Macaulay, 08099998888']]) assert.equal(chat(...c), true, c[0]);
+  for (const c of [['how far'], ['wetin dey ground', '43'], ['wetin dey ground', 'M go size me'], ['show me any other thing wey una get'], ['how far', '3 Herbert Macaulay, 08099998888']]) assert.equal(chat(...c), true, c[0]);
   assert.equal(soundsWrong({ reply: '42 don finish. 43 dey.' }).length, 1);
   assert.deepEqual(soundsWrong({ reply: '42 don finish. 43 dey.' }, true), []);
   assert.deepEqual(soundsWrong({ reply: 'We don’t have 42, but 43 is in.' }), []);
@@ -338,6 +338,23 @@ test('when the model cannot get it right, the buyer gets a safe line and the own
 test('money is never said to have arrived before Bachs says so', async () => {
   const { check } = await import('../lib/agent/rules');
   const v = await view('I have paid');
-  for (const reply of ['We have received your payment.', 'We’ve seen your transfer, thank you.', 'Thank you for your payment!', 'Payment don enter!', 'We don see the alert.', 'Your payment has been confirmed.', 'Since you have paid, the rider is on the way.']) assert.equal(check(v, { reply }).length, 1, reply);
+  for (const reply of ['We have received your payment.', 'We’ve seen your transfer, thank you.', 'Thank you for your payment!', 'Payment don enter!', 'We don see the alert.', 'Your payment has been confirmed.', 'Since you have paid, the rider is on the way.']) assert.ok(check(v, { reply }).length, reply);
   for (const reply of ['The money has not come in yet.', 'We have not received your payment.', 'We haven’t seen the transfer yet.', 'Once we get your payment, the rider moves.', 'E never enter o.', 'That comes to ₦24,500, delivered. Please pay with the button below.']) assert.deepEqual(check(v, { reply }), [], reply);
+});
+
+test('instructions are never read out, and nothing is on its way before it is', async () => {
+  const { check, readsAloud, think } = await import('../lib/agent/rules');
+  const { buyerPrompt } = await import('../lib/agent/prompt');
+  const v = await view('ok I want one');
+  v.shop = { ...v.shop, name: 'Volt', sells: ['Phones'], voice: 'friendly', elsewhere: '' } as typeof v.shop;
+  const prompt = buyerPrompt(v, 'today');
+  const leak = 'Prices and stock can change while you chat, and only the lists below are true now. It is 330k.';
+  assert.ok(readsAloud(prompt, leak));
+  for (const fine of ['We get linen two-piece for men, 32k. You wan see am?', 'We have one in blue, 128GB, at ₦330,000. Want to see it?', 'Your total is ₦332,000 delivered to Yaba. Please pay with the button below.']) assert.ok(!readsAloud(prompt, fine), fine);
+  assert.match((await think(v, prompt, async () => ({ reply: leak }))).reply, /^One moment/);
+  v.orders = [{ number: 1, status: 'paid', total: 1, area: '', lines: [] }];
+  assert.equal(check(v, { reply: 'Payment confirmed! Your order is now packed and on its way.' }).length, 1);
+  assert.deepEqual(check(v, { reply: 'Payment confirmed! We will message you when it is on its way.' }), []);
+  v.orders[0].status = 'on_the_way';
+  assert.deepEqual(check(v, { reply: 'It is on its way.' }), []);
 });

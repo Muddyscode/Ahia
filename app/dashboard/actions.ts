@@ -13,10 +13,14 @@ import { TEST_MODE } from '@/lib/env';
 import { readItem, saveItem } from '@/lib/items';
 import { naira, readMoney } from '@/lib/money';
 import { myShop, SHOP_COOKIE, shopsOf } from '@/lib/my-shop';
+import { keepOrder, refundOrder, sendOn } from '@/lib/order-moves';
+import { answerOwner, newLink, openChat } from '@/lib/owner/chat';
+import { REPORT_HOURS } from '@/lib/owner/rules';
 import { readPhone } from '@/lib/phone';
 import { CAN_SEND, deliver } from '@/lib/send';
 import { areasOf, itemsOf, messagesOf, moveOrder, recordPaidSale, releaseUnpaid } from '@/lib/shop-data';
 import { COLOURS } from '@/lib/shops';
+import { botName } from '@/lib/telegram-api';
 
 const UUID = /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/;
 const text = (d: FormData, k: string, most = 80) => String(d.get(k) ?? '').trim().slice(0, most);
@@ -27,9 +31,10 @@ const fresh = () => revalidatePath('/dashboard', 'layout');
 export async function advance(_: Answer, d: FormData): Promise<Answer> {
   const shop = await myShop();
   const to = (['packed', 'on_the_way', 'delivered'] as const).find((s) => s === text(d, 'to'));
-  const moved = to && (await moveOrder(shop.id, id(d), to));
+  const tell = to && (await sendOn(shop.id, id(d), to));
+  if (tell) after(tell);
   fresh();
-  if (!moved) return { error: 'This order has already moved on. Here is where it is now.' };
+  if (!tell) return { error: 'This order has already moved on. Here is where it is now.' };
 }
 export async function askRefund(_: Answer, d: FormData): Promise<Answer> {
   const shop = await myShop();
@@ -45,9 +50,10 @@ export async function decideRefund(_: Answer, d: FormData): Promise<Answer> {
     const [order] = await run<{ test: boolean }>('select test from orders where id = $1 and shop_id = $2', [id(d), shop.id]);
     if (!order?.test) return { error: 'Real refunds are not switched on yet.' };
   }
-  const moved = await moveOrder(shop.id, id(d), refund ? 'refunded' : 'delivered');
+  const tell = refund ? await refundOrder(shop.id, id(d)) : await keepOrder(shop.id, id(d));
+  if (tell) after(tell);
   fresh();
-  if (!moved) return { error: 'This one has already been settled.' };
+  if (!tell) return { error: 'This one has already been settled.' };
 }
 
 /* ---------- stock ---------- */
@@ -174,7 +180,7 @@ export async function leave() {
 /** The owner takes a chat from Ahia, or gives it back. */
 export async function takeOver(d: FormData) {
   const shop = await myShop();
-  const [chat] = await run<{ id: string; taken_over: boolean }>('update chats set taken_over = not taken_over, stuck = false where id = $1 and shop_id = $2 returning id, taken_over', [id(d), shop.id]);
+  const [chat] = await run<{ id: string; taken_over: boolean }>('update chats set taken_over = not taken_over, stuck = false, tries = 0 where id = $1 and shop_id = $2 returning id, taken_over', [id(d), shop.id]);
   if (chat && !chat.taken_over) after(() => answer(chat.id));
   fresh();
 }
@@ -186,7 +192,7 @@ export async function writeToBuyer(_: Answer, d: FormData): Promise<Answer> {
   if (!chat || !CAN_SEND(chat.app)) return { error: 'We cannot write to this app yet.' };
   const [m] = await run<{ id: string }>(`insert into messages (chat_id, who, body) values ($1, 'owner', $2) returning id::text`, [chat.id, body]);
   // Your own words answer everything that came before them.
-  await run('update chats set answered_id = $2, stuck = false, changed_at = now() where id = $1', [chat.id, m.id]);
+  await run('update chats set answered_id = $2, stuck = false, tries = 0, changed_at = now() where id = $1', [chat.id, m.id]);
   const sent = await deliver(m.id);
   fresh();
   if (!sent) return { error: 'It did not go through. It is saved below, so you can send it again.' };
@@ -227,6 +233,38 @@ export async function practiseAgain() {
     await run('delete from chats where id = $1', [chat.id]);
   }
   fresh();
+}
+
+/* ---------- running the shop by message ---------- */
+export async function textAhia(_: Answer, d: FormData): Promise<Answer> {
+  const shop = await myShop();
+  if (!AGENT_ON) return { error: 'Ahia needs its Google key before it can answer.' };
+  const body = text(d, 'body', 1500);
+  if (!body) return { error: 'Write what you want done.' };
+  await openChat(shop.owner_id);
+  await run(`insert into owner_messages (owner_id, who, body, web) values ($1, 'owner', $2, true)`, [shop.owner_id, body]);
+  await answerOwner(shop.owner_id, { pause: 0 });
+  fresh();
+}
+export async function connectOwner(_: Answer): Promise<Answer> {
+  const shop = await myShop();
+  const bot = await botName();
+  if (!bot) return { error: 'Telegram is not switched on yet.' };
+  redirect(`https://t.me/${bot}?start=${await newLink(shop.owner_id)}`);
+}
+export async function disconnectOwner() {
+  const shop = await myShop();
+  await run('update owner_chats set telegram = null where owner_id = $1', [shop.owner_id]);
+  fresh();
+}
+export async function saveReportHour(_: Answer, d: FormData): Promise<Answer> {
+  const shop = await myShop();
+  const hour = Number(text(d, 'hour'));
+  if (!REPORT_HOURS.includes(hour)) return { error: 'Pick one of the hours.' };
+  await openChat(shop.owner_id);
+  await run('update owner_chats set report_hour = $2 where owner_id = $1', [shop.owner_id, hour]);
+  fresh();
+  return { done: 'Saved.' };
 }
 
 /* ---------- pretend sales, in test mode only ---------- */

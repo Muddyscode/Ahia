@@ -32,6 +32,8 @@ export type Answered = {
   order?: Draft | null;
   send_payment?: boolean;
   ask_owner?: string | null;
+  /** The buyer wants their money back for one of their paid orders. The owner decides. */
+  refund?: { order: number; reason: string } | null;
 };
 
 /** A short name for an item in the prompt. It stays the same between messages. */
@@ -122,6 +124,16 @@ function healthAnswer(v: View): Answered {
   return { reply: lines[again ? 1 : 0], ask_owner: again ? null : `A buyer asked about their health: "${said}" What exactly is in it? Your answer goes to them.`, order: v.draft };
 }
 
+const plainWords = (s: string) => s.toLowerCase().replace(/[^a-z0-9₦]+/g, ' ').trim().split(' ');
+/** Models sometimes read their instructions out loud. Seven words in a row from them is no accident. Examples in quotes may be used. */
+export function readsAloud(prompt: string, reply: string) {
+  const rules = ` ${plainWords(prompt.split(/^(?:STOCK RIGHT NOW|SHOP s1)/m)[0].replace(/"[^"\n]*"/g, ' ')).join(' ')} `;
+  const said = plainWords(reply);
+  return said.some((_, i) => i + 7 <= said.length && rules.includes(` ${said.slice(i, i + 7).join(' ')} `));
+}
+
+/** Orders a refund can be asked for. */
+export const REFUNDABLE = ['paid', 'packed', 'on_the_way', 'delivered'];
 const isPaid = (o: { status: string }) => !['waiting', 'cancelled', 'refunded'].includes(o.status);
 /** The same goods as an order that is already paid, when the buyer has not asked for more. */
 function paysAgain(v: View, o: Draft) {
@@ -139,6 +151,17 @@ export function check(v: View, out: Answered): string[] {
   if (out.reply.length > 1500) bad.push('reply is far too long');
   const paid = v.orders.some(isPaid);
   if (!paid && out.reply.split(/[.!?\n]/).some(claimsPaid)) bad.push('no payment has been confirmed by Bachs, so do not say that money has arrived');
+
+  const back = v.orders.filter((o) => o.status === 'refunded').length > 0;
+  if (!back && out.reply.split(/[.!?\n]/).some((x) => /\b(refunded|(sent|send|sending) (it|your money|the money|the cash) back|refund (is|has been|was) (done|approved|sent|on its way|processed)|(will|go) refund you|(process|start|issue|arrange|do|make) (your|the|a) refund)\b/i.test(x) && !/\b(not|never|no|once|when|if|until|cannot)\b|n['’]t\b/i.test(x)))
+    bad.push('no refund has been decided, so do not promise one or say it is done; say that we have the request and will message them here');
+  if (!v.orders.some((o) => ['packed', 'on_the_way', 'delivered', 'refund_asked', 'refunded'].includes(o.status)) && out.reply.split(/[.!?\n]/).some((x) => /\b(packed|on (its|the) way|dispatched|shipped|(rider|courier) (has|don)|left the shop)\b/i.test(x) && !/\b(not|never|once|when|will|go|soon|as soon|after|before|if|until|getting|being)\b|n['’]t\b/i.test(x)))
+    bad.push('no order of theirs is packed or on its way yet, so do not say so; say that it is being prepared');
+  if (out.refund) {
+    const o = v.orders.find((x) => x.number === Number(out.refund!.order));
+    if (!o || !REFUNDABLE.includes(o.status)) bad.push(o ? `order ${o.number} is ${o.status === 'waiting' ? 'not paid' : 'already being looked at or refunded'}, so set refund to null` : 'refund needs the number of one of their own orders');
+    else if (!out.refund.reason?.trim()) bad.push('refund needs a reason; ask what is wrong first');
+  }
 
   if (lately(v).some((m) => HEALTH.test(m)) && /\bsafe(ly)?\b|\bcan (eat|enjoy|have)\b/i.test(out.reply)) bad.push('do not promise that anything is safe for someone with a health problem; say what is in it and what is not, as the shop facts put it');
 
@@ -179,11 +202,11 @@ export function check(v: View, out: Answered): string[] {
   return bad;
 }
 
-const PIDGIN = /\b(wetin|dey|una|wey|oya|abeg|sabi|wahala|wan|dem|don(?!['’])|how far|e go|e get|make (?:e|i|we|una)|na (?:so|wetin|how)|no be|fit do|go fit|neva|sef)\b/gi;
+const PIDGIN = /\b(wetin|dey|una|wey|oya|abeg|sabi|wahala|wan|dem|don(?!['’])|how far|e go|e get|make (?:e|i|we|una)|na (?:so|wetin|how)|no be|fit do|go fit|neva|sef|(?:i|e|we|dem) no|(?:want|see|buy|pay|wear|send|take|get|carry|bring|like|chop) am)\b/gi;
 const markers = (s: string) => s.match(PIDGIN)?.length ?? 0;
 /**
  * Whether to answer in Pidgin. Decided here, because the model slips into it unasked.
- * One stray word in an English sentence is not Pidgin. A size, a price or an address keeps the language of the chat.
+ * A sentence with English little words in it turns it back. One stray word in an English sentence is not Pidgin. A size, a price or an address keeps the language of the chat.
  */
 export function inPidgin(talk: { who: string; body: string }[]) {
   let pidgin = false;
@@ -191,7 +214,7 @@ export function inPidgin(talk: { who: string; body: string }[]) {
     const words = body.trim().split(/\s+/).length;
     const found = markers(body);
     if (found >= 2 || (found === 1 && words <= 4)) pidgin = true;
-    else if (words >= 4 && !/\d/.test(body)) pidgin = false;
+    else if (words >= 4 && !/\d/.test(body) && /\b(the|is|are|do|does|have|has|would|could|can|please|it|this|that|my|your)\b/i.test(body)) pidgin = false;
   }
   return pidgin;
 }
@@ -213,6 +236,7 @@ export function sellsBadly(v: View, out: Answered): string[] {
     if (!open && !paid && /\b(button|card|link)\b/i.test(out.reply) && /\bpay/i.test(out.reply)) bad.push('it talks about a way to pay, but none has been sent; set send_payment to true if everything is known, or ask for what is missing');
     if (!open && !paid && out.order && !check(v, { ...out, send_payment: true }).length) bad.push('everything needed is known, so set send_payment to true now and give the total, instead of asking again');
   }
+  if (!out.refund && /\b(refund|money back|return my money|my money)\b/i.test(lately(v).at(-1) ?? '') && v.orders.some((o) => o.status !== 'paid' && REFUNDABLE.includes(o.status))) bad.push('if they are asking for the money of a paid order back and have said why, fill in refund; if they have not said why, ask');
   const questions = (s: string) => (s.match(/[^.!?\n]+\?/g) ?? []).map((q) => q.trim().toLowerCase());
   const before = v.talk.filter((m) => m.who === 'agent').slice(-2).flatMap((m) => questions(m.body));
   if (questions(out.reply).some((q) => before.includes(q))) bad.push('it asks the same question again in the same words; answer what they said, and leave that question out for now');
@@ -254,16 +278,17 @@ export function haggleAfter(v: View, out: Answered) {
 export type Ask = (prompt: string) => Promise<Answered>;
 /** One answer: ask, check, let the model correct itself once, and otherwise say something safe. */
 export async function think(v: View, prompt: string, ask: Ask): Promise<Answered> {
+  const problems = (out: Answered) => [...check(v, out), ...(readsAloud(prompt, String(out?.reply ?? '')) ? ['it repeats your instructions; write only what the shop would say to the buyer'] : [])];
   if (healthUnknown(v)) return healthAnswer(v);
   const first = tidy(v, await ask(prompt));
-  const wrong = check(v, first);
+  const wrong = problems(first);
   const bad = [...wrong, ...(first?.reply ? [...sellsBadly(v, first), ...soundsWrong(first, inPidgin(v.talk))] : [])];
   if (!bad.length) return first;
   const second = tidy(v, await ask(`${prompt}\n\nYour last answer was ${JSON.stringify(first)}\nIt cannot be used: ${bad.join('; ')}. Write a new answer that fixes this and keeps the rest. The buyer never saw the last one.`));
-  if (!check(v, second).length) return second;
+  if (!problems(second).length) return second;
   // Rewording can lose the question for the owner.
   const both = second && { ...second, ask_owner: second.ask_owner || first?.ask_owner };
-  if (!check(v, both).length) return both;
+  if (!problems(both).length) return both;
   if (!wrong.length) return first; // only its wording was off
   const said = v.talk.filter((m) => m.who === 'buyer').at(-1)?.body.slice(0, 300) ?? '';
   return {

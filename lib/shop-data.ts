@@ -14,7 +14,7 @@ export type ShopRow = {
   opened_at: Date | null; paused_at: Date | null; stopped_at: Date | null; checked_at: Date | null; ahia_holds_money: boolean; created_at: Date;
 };
 export type Size = { size: string; left: number };
-export type ItemRow = { id: string; name: string; about: string; price: number; lowest: number; photo: string | null; sizes: Size[] };
+export type ItemRow = { id: string; name: string; about: string; price: number; lowest: number; photo: string | null; sizes: Size[]; old_price?: number | null; price_changed_at?: Date | null };
 export type OrderRow = {
   id: string; number: number; buyer: string; phone: string; area: string; address: string; courier: string; gift: boolean;
   goods_total: number; delivery: number; ahia_fee: number; payment_charge: number; status: OrderStatus; refund_reason: string; note: string;
@@ -41,7 +41,7 @@ export const releaseUnpaid = (q: Run = run, chatId: string | null = null) =>
 export async function itemsOf(shopId: string, itemId?: string) {
   await releaseUnpaid();
   return run<ItemRow>(
-    `select i.id, i.name, i.about, i.price, i.lowest, ${PHOTO} as photo,
+    `select i.id, i.name, i.about, i.price, i.lowest, i.old_price, i.price_changed_at, ${PHOTO} as photo,
        (select coalesce(json_agg(json_build_object('size', s.size, 'left', s.left_count) order by s.position, s.size), '[]') from stock s where s.item_id = i.id) as sizes
      from items i where i.shop_id = $1 and i.removed_at is null and ($2::uuid is null or i.id = $2) order by i.created_at`,
     [shopId, itemId ?? null],
@@ -83,6 +83,9 @@ export async function today(shopId: string) {
   return { ...sums, hours };
 }
 
+/** What is left for the owner after Ahia, the payment charge and the couriers Ahia pays. */
+export const yoursOf = (shop: ShopRow, s: { sold: number; fee: number; charge: number; courier: number }) => s.sold - s.fee - s.charge - (shop.ahia_pays_courier ? s.courier : 0);
+
 export async function lastWeek(shopId: string) {
   const days = await run<{ day: string; sold: number }>(
     `select to_char(d, 'Dy') as day, coalesce(sum(o.goods_total + o.delivery), 0)::int as sold
@@ -123,6 +126,11 @@ export async function moveOrder(shopId: string, orderId: string, to: OrderStatus
 }
 
 export const missedOf = (shopId: string) => run<{ what: string; times: number }>('select what, times from missed where shop_id = $1 order by times desc, what limit 8', [shopId]);
+export const missedToday = async (shopId: string) => (await run<{ what: string }>(`select what from missed where shop_id = $1 and last_at >= ${TODAY} order by times desc, what limit 5`, [shopId])).map((m) => m.what);
+export const soldToday = (shopId: string) =>
+  run<{ name: string; sold: number }>(
+    `select l.name, sum(l.quantity)::int as sold from order_lines l join orders o on o.id = l.order_id
+     where o.shop_id = $1 and ${REAL} and o.status = any($2) and o.paid_at >= ${TODAY} group by l.name order by sold desc, l.name limit 6`, [shopId, COUNTED]);
 
 export type Sale = {
   buyer: string; phone: string; address: string; app: AppKey; appUser: string; gift: boolean;

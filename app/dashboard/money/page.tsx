@@ -4,7 +4,7 @@ import { Switch } from '@/components/dash/parts';
 import { TEST_MODE } from '@/lib/env';
 import { naira } from '@/lib/money';
 import { myShop } from '@/lib/my-shop';
-import { today } from '@/lib/shop-data';
+import { today, yoursOf } from '@/lib/shop-data';
 import { flip } from '../actions';
 
 export default async function MoneyPage() {
@@ -17,14 +17,14 @@ export default async function MoneyPage() {
       <div className="cols">
         <section className="card c5">
           <h2>{held ? 'Yours when the goods arrive' : 'Yours today'}</h2>
-          <div className="sum">{naira(s.sold - s.fee - s.charge - courier)}</div>
+          <div className="sum">{naira(yoursOf(shop, s))}</div>
           {TEST_MODE && <p className="muted">From pretend sales. No real money moves.</p>}
           <div style={{ marginTop: 18 }}>
             <div className="pair"><span>Sold today</span><span>{naira(s.sold)}</span></div>
             <div className="pair"><span>Ahia, 2% of the goods</span><span>{naira(s.fee)}</span></div>
             <div className="pair"><span>Payment charge</span><span>{naira(s.charge)}</span></div>
             {courier > 0 && <div className="pair"><span>To your couriers</span><span>{naira(courier)}</span></div>}
-            <div className="pair total"><span>Yours</span><span>{naira(s.sold - s.fee - s.charge - courier)}</span></div>
+            <div className="pair total"><span>Yours</span><span>{naira(yoursOf(shop, s))}</span></div>
           </div>
         </section>
         <div className="c7 stack">

@@ -57,6 +57,7 @@
 
 .talk { display: flex; flex-direction: column; gap: 10px; }
 .bubble { max-width: 78%; width: fit-content; background: var(--so); padding: 11px 15px; border-radius: 4px 14px 14px 14px; overflow-wrap: anywhere; }
+.bubble { white-space: pre-line; }
 .bubble small { display: block; font-size: 14px; opacity: 0.72; margin-top: 2px; }
 .bubble.agent, .bubble.owner { margin-left: auto; background: var(--yel); color: var(--ink); border-radius: 14px 4px 14px 14px; }
 .bubble.event { margin: 4px auto; background: none; color: inherit; font-weight: 600; text-align: center; max-width: 100%; }
@@ -92,4 +93,4 @@
 .bubble img { width: 220px; max-width: 100%; border-radius: 4px; display: block; margin-bottom: 8px; }
 .bubble .btn { margin-top: 8px; }
 .dash .write { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 18px; } .write .box { flex: 1 1 200px; margin: 0; } .write .say { flex-basis: 100%; }
-.practice { max-width: 760px; width: 100%; margin: auto; } .practice .talk { min-height: 34vh; justify-content: flex-end; }
+.practice { max-width: 760px; width: 100%; margin: auto; } .cols > .practice { max-width: none; margin: 0; } .practice .acts { margin-top: 12px; } .practice .talk { min-height: 34vh; justify-content: flex-end; }
