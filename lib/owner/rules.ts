@@ -41,7 +41,7 @@ export function newPrice(old: number, c: Change) {
 }
 
 const WORDS: Record<string, number> = {
-  no: 0, none: 0, finished: 0, finish: 0, out: 0, a: 1, an: 1, another: 1, one: 1, once: 1, last: 1, two: 2, both: 2, couple: 2, pair: 1, three: 3, four: 4, five: 5, six: 6,
+  free: 0, no: 0, none: 0, finished: 0, finish: 0, out: 0, a: 1, an: 1, another: 1, one: 1, once: 1, last: 1, two: 2, both: 2, couple: 2, pair: 1, three: 3, four: 4, five: 5, six: 6,
   half: 50, seven: 7, eight: 8, nine: 9, ten: 10, eleven: 11, twelve: 12, dozen: 12, fifteen: 15, twenty: 20, thirty: 30, forty: 40, fifty: 50, hundred: 100,
 };
 /** Every number the owner has written lately. A price or a count that is not here was made up. */
@@ -52,7 +52,19 @@ export function numbersIn(text: string) {
   for (const w of plain.match(/[a-z]+/g) ?? []) if (w in WORDS) found.add(WORDS[w]);
   return found;
 }
-const said = (v: OwnerView) => v.talk.filter((m) => m.who === 'owner').slice(-8).map((m) => m.body).join('\n');
+/**
+ * What the owner is saying now: their messages since the last answer, and what came before if that answer was a question.
+ * Older figures do not count, or "up by 500" would be done again after the next message. "The same for the soup" may look back.
+ */
+function said(v: OwnerView) {
+  const now: string[] = [];
+  for (const m of [...v.talk].reverse()) {
+    if (m.who === 'owner') now.push(m.body);
+    else if (now.length && !m.body.includes('?')) break;
+  }
+  if (/\b(same|too|also|as well)\b/i.test(now[0] ?? '')) return v.talk.filter((m) => m.who === 'owner').slice(-8).map((m) => m.body).join('\n');
+  return now.join('\n');
+}
 
 const DOWN = /\b(off|reduce[ds]?|cut|discount|drop(ped)?|less|lower|minus|remove|comot|down|cheaper)\b/i;
 const UP = /\b(add(ed)?|increase[ds]?|raise[ds]?|more|up|extra|plus|higher|top)\b/i;
@@ -60,7 +72,7 @@ const WENT = /\b(sold|sell|sells|spoil(ed|t)?|damaged?|lost|stolen|gave|gone|ret
 const CAME = /\b(came|come|comes|new|received?|got|get|bought|added?|more|restock(ed)?|supplied|supply|returned|extra|plus|arrived?)\b/i;
 /** Models mix up "10% off" and "10% more". The owner's own words decide which way a number goes. */
 function wrongWay(v: OwnerView, c: Change): string {
-  const words = v.talk.filter((m) => m.who === 'owner').slice(-2).map((m) => m.body).join(' ');
+  const words = said(v);
   const [less, more] = c.type === 'stock' ? [WENT, CAME] : [DOWN, UP];
   const [down, up] = [less.test(words), more.test(words)];
   const n = Number(c.number);
@@ -98,7 +110,7 @@ export function checkChange(v: OwnerView, c: Change, trusted = false, together: 
     case 'price': case 'lowest': {
       if (!item) return `there is no item ${c.id}`;
       if (c.number === undefined) return 'put the new figure in number';
-      if (!heard(c.number)) return `the owner did not write ${c.number}; ask for the new figure`;
+      if (!heard(c.number)) return `the owner did not write ${c.number} now, so do not change this price; do only what their latest message asks, or ask for the new figure`;
       const way = trusted ? '' : wrongWay(v, c);
       if (way) return way;
       const to = newPrice(c.type === 'price' ? item.price : item.lowest, c);

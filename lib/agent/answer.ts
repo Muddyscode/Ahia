@@ -8,7 +8,7 @@ import { deliver, sayToBuyer } from '@/lib/send';
 import { areasOf, itemsOf, releaseUnpaid, type ShopRow } from '@/lib/shop-data';
 import { askGemini } from './gemini';
 import { buyerPrompt } from './prompt';
-import { byCode, haggleAfter, picturesIn, REFUNDABLE, think, type Answered, type Ask, type Draft, type Haggle, type View } from './rules';
+import { byCode, changedOrder, haggleAfter, picturesIn, REFUNDABLE, think, type Answered, type Ask, type Draft, type Haggle, type View } from './rules';
 
 type ChatRow = { id: string; shop_id: string; app: AppKey | 'try'; buyer: string; haggle: Record<string, Haggle>; draft: Draft | null; answered_id: string; taken_over: boolean };
 type Message = { id: string; who: 'buyer' | 'agent' | 'owner' | 'event'; body: string; shown: string[]; order_id: string | null };
@@ -25,7 +25,7 @@ async function look(chat: ChatRow): Promise<{ view: View; last: Message | undefi
     run<{ question: string; answer: string }>('select question, answer from lessons where shop_id = $1 and answer is not null order by created_at', [chat.shop_id]),
     run<{ question: string }>('select l.question from lessons l join lesson_chats c on c.lesson_id = l.id where c.chat_id = $1 and l.answer is null', [chat.id]),
     run<View['orders'][number]>(
-      `select o.number, o.status, o.area, o.goods_total + o.delivery as total,
+      `select o.number, o.status, o.area, o.address, o.phone, o.paid_at, o.goods_total + o.delivery as total,
          (select json_agg(json_build_object('name', l.name, 'size', l.size, 'quantity', l.quantity)) from order_lines l where l.order_id = o.id) as lines
        from orders o where o.chat_id = $1 and o.status <> 'cancelled' order by o.created_at desc limit 5`, [chat.id]),
     run<{ item_id: string; size: string; quantity: number }>(`select l.item_id, l.size, l.quantity from order_lines l join orders o on o.id = l.order_id where o.chat_id = $1 and o.status = 'waiting'`, [chat.id]),
@@ -65,6 +65,8 @@ function save(chat: ChatRow, v: View, out: Answered, seen: string) {
         test: TEST_MODE || chat.app === 'try',
       });
     }
+    // They want something else now, so the old payment must not be paid by mistake.
+    else if (changedOrder(v, o)) await releaseUnpaid(q, chat.id);
     for (const what of words(out.missing)) await q('insert into missed (shop_id, what) values ($1, $2) on conflict (shop_id, what) do update set times = missed.times + 1, last_at = now()', [v.shop.id, what]);
     for (const w of (Array.isArray(out.tell_when_back) ? out.tell_when_back : []).slice(0, 5))
       if (w?.what) await q('insert into waits (chat_id, what, item_id, size) values ($1, $2, $3, $4) on conflict do nothing', [chat.id, String(w.what).slice(0, 80), byCode(v, w.id)?.id ?? null, String(w.option ?? '').slice(0, 20)]);

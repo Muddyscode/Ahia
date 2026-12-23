@@ -358,3 +358,60 @@ test('instructions are never read out, and nothing is on its way before it is', 
   v.orders[0].status = 'on_the_way';
   assert.deepEqual(check(v, { reply: 'It is on its way.' }), []);
 });
+
+test('someone who changes their mind pays for what they want now, not for the old choice', async () => {
+  const s = await shop(2);
+  const { run } = await db();
+  const { answer } = await agent();
+  const [i] = await run<{ id: string }>(`insert into items (shop_id, name, price, lowest) values ($1, 'Black boots', 30000, 30000) returning id`, [s.id]);
+  await run(`insert into stock values ($1, 'one', 0, 1)`, [i.id]);
+  const [c] = await run<{ id: string }>(`insert into chats (shop_id, app, app_user) values ($1, 'try', 'swap') returning id`, [s.id]);
+  const hear = (body: string) => run(`insert into messages (chat_id, who, body) values ($1, 'buyer', $2)`, [c.id, body]);
+  const orders = () => run<{ status: string; goods_total: number }>('select status, goods_total from orders where chat_id = $1 order by created_at', [c.id]);
+  await hear('the sneakers, 5 Allen Avenue, 08030001111');
+  await answer(c.id, model({ reply: '₦22,500 delivered.', send_payment: true, order: order(s) }));
+  assert.equal(await s.left(), 1);
+  await hear('do you wrap them');
+  await answer(c.id, model({ reply: 'Yes, we do.', send_payment: true, order: order(s) }));
+  assert.equal((await orders()).length, 1, 'no second payment button for the same order');
+  const boots = { ...order(s), items: [{ id: i.id.slice(0, 8), option: 'one', qty: 1, unit_price: 30000 }] };
+  await hear('make it the boots instead');
+  const m = model({ reply: 'Shall we go ahead with the boots?', order: boots }, { reply: '₦32,500 delivered.', send_payment: true, order: boots });
+  await answer(c.id, m);
+  assert.match(m.prompts[1], /set send_payment to true/);
+  assert.deepEqual((await orders()).map((o) => [o.status, o.goods_total]), [['cancelled', 20000], ['waiting', 30000]]);
+  assert.equal(await s.left(), 2);
+});
+
+test('a payment that came in is said first, and cancelling a paid order becomes a request', async () => {
+  const { check, sellsBadly } = await import('../lib/agent/rules');
+  const v = await view('make it the other one instead');
+  v.orders = [{ number: 4, status: 'paid', total: 332000, area: 'Yaba, Surulere', lines: [{ name: 'iPhone 12', size: 'one', quantity: 1 }] }] as unknown as typeof v.orders;
+  v.talk.push({ who: 'event', body: 'Bachs confirmed ₦332,000 for order 4.', shown: [] });
+  assert.match(check(v, { reply: 'That will be ₦23,000. Shall we proceed?' })[0], /first tell them it came in/);
+  assert.deepEqual(check(v, { reply: 'Your payment is confirmed, thank you.' }), []);
+  v.talk.push({ who: 'buyer', body: 'cancel it, I dont want again', shown: [] });
+  assert.match(sellsBadly(v, { reply: 'Paid orders cannot be cancelled.' })[0], /fill in refund/);
+  assert.deepEqual(sellsBadly(v, { reply: 'We have your request and will message you here.', refund: { order: 4, reason: 'changed their mind' } }), []);
+});
+
+test('what the shop has not said goes to the owner instead of being made up', async () => {
+  const { check, soundsWrong } = await import('../lib/agent/rules');
+  const v = await view('is it original?');
+  v.items[0].about = 'blue';
+  assert.match(check(v, { reply: 'No, it is a third-party one.' })[0], /put the question in ask_owner/);
+  const asks = { reply: 'It is blue. We will message you here about that.', ask_owner: 'Is the iPhone 12 original?' };
+  assert.deepEqual([...check(v, asks), ...soundsWrong(asks)], []);
+  assert.match(soundsWrong({ reply: 'No, it is not.', ask_owner: 'Is it original?' })[0], /do not answer it with yes or no/);
+  v.lessons = [{ question: 'Is it original?', answer: 'Yes, all our phones are original.' }];
+  assert.deepEqual(check(v, { reply: 'Yes, it is original.' }), []);
+  assert.deepEqual(check(await view('what is the original price'), { reply: 'It is ₦330,000.' }), []);
+});
+
+test('delivery promises look at the clock in Lagos', async () => {
+  const { takesNow } = await import('../lib/agent/prompt');
+  const takes = 'same day if paid before 2pm, otherwise next day';
+  assert.match(takesNow(takes, new Date('2026-12-23T12:59:00Z')), /from now: same day\)$/);
+  assert.match(takesNow(takes, new Date('2026-12-23T13:00:00Z')), /from now: next day\)$/);
+  assert.equal(takesNow('2 to 4 days'), '2 to 4 days');
+});

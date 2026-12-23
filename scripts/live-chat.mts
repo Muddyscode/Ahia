@@ -71,6 +71,11 @@ const CHATS: Record<string, [shop: string, lines: string[]]> = {
   // The owner changes things by message while the buyer is talking
   together: ['fashion', ['good afternoon', 'do you have white sneakers in 43', 'how much', 'TEXT: white sneakers now 20k', 'ok I want one', '7 Admiralty Way Lekki, 08030001111, Bisi', 'PAY', 'TEXT: rider has picked up bisi order', 'when will it get here', 'it came but it is size 41, I want my money back', 'TEXT: refund bisi', 'TEXT: yes', 'have you sent it?']],
   gone: ['fashion', ['wetin una get for man', 'the linen, L dey?', 'TEXT: linen L don finish', 'oya I want am, 5 Allen Avenue Ikeja 08030001111', 'M go size me', 'PAY', 'TEXT: order 1001 is packed and gone with the rider', 'abeg e don tey, wey my order']],
+  // Second round, 23 December 2026: people who change their minds, mix things up or get difficult
+  changes: ['fashion', ['hey', 'something nice for a dinner on saturday, im a size 12', 'yes show me', 'how much is that delivered to ikoyi', 'hmm can i get the sneakers too, 41', 'actually leave the sneakers', 'ok 24 bourdillon road ikoyi. 0803 000 1111', 'wait can you make it the ankara one instead', 'PAY', 'ok thanks. will the rider call me?']],
+  lazy: ['food', ['food', 'jollof', '2', 'ikeja', '14 opebi rd 08035550142', 'what about cutlery', 'PAY']],
+  twice: ['gadgets', ['Good day. Do you have chargers for samsung?', 'does it work with iphone 12?', 'is it original', 'I need 3, best price for 3?', '27k for all', 'Surulere, 5 Adelabu street, 08022223333', 'PAY', 'I want one earbuds too, same address', 'PAY', 'can I return the charger if it is not fast']],
+  angry: ['food', ['I ordered since morning and nobody has replied me', 'this is nonsense, you people are thieves', 'give me your manager number', 'ok sorry. do you have egusi', 'one, to yaba. 3 Herbert Macaulay 08099998888', 'PAY', 'cancel it, I dont want again']],
   haggle: ['fashion', ['how much is the ankara dress', 'ah too much. 10k', '12k last', 'ok 15k', 'size 12, i will pick it up myself. 08030001111, Ngozi']],
 };
 
@@ -140,7 +145,14 @@ async function play(name: string) {
         await show();
         continue;
       } else await run(`insert into messages (chat_id, who, body) values ($1, 'buyer', $2)`, [chat, line]);
-      await answer(chat, { ask, pause: 0 });
+      // The app tries again by itself when Google is busy, so do the same here.
+      for (let i = 0; i < 4; i++) {
+        await answer(chat, { ask, pause: 0 });
+        const [{ stuck }] = await run<{ stuck: boolean }>('select stuck from chats where id = $1', [chat]);
+        if (!stuck) break;
+        out.push('   (Google was busy, trying again)');
+        await new Promise((r) => setTimeout(r, 15_000));
+      }
       await show();
     }
   } catch (e) { out.push(`!! ${e instanceof Error ? e.message : e}`); }

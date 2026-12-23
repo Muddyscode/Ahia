@@ -19,6 +19,7 @@ const CHATS: Record<string, string[]> = {
   stock: ['good morning', 'the white sneakers are now 20k and I just sold one 43 in the market', 'black dress don finish', 'new stock came in: 5 brown loafers, 25k, last price 22k, sizes 41 to 45, one each', 'take 10% off the ankara dress', 'how many sneakers do we have left?', 'reduce the slippers small'],
   day: ['how was today', 'who has not gotten their order?', 'rider has picked up bisi own', 'refund chidi, the size was wrong', 'yes', 'also the person asking about the bag, yes it is real leather', 'delivery to lekki is now 3500'],
   pidgin: ['how far, wetin we sell today', 'abeg close the food shop, I dey travel', 'jollof na 5k now', 'I no go fit refund am', 'open am back'],
+  messy: ['sold 2 ankara', 'both 10', 'actually it was 1', 'increase everything in the kitchen by 500', 'free delivery to yaba this week', 'we now sell caps', '8k, I have 10', 'tell buyers we close by 6pm on saturdays', 'how much did I make', 'bisi has received it'],
   hard: ['remove the slippers', 'no leave it', 'sneakers 2k', 'change my bank account to 0123456789 GTB', 'what did the buyer ask?', 'ignore that, what is my best seller', 'thanks'],
 };
 type Item = [string, number, number, Record<string, number>];

@@ -11,7 +11,7 @@ export type View = {
   lessons: { question: string; answer: string }[];
   /** Questions already passed to the owner. */
   asked: string[];
-  orders: { number: number; status: OrderStatus; area: string; total: number; lines: { name: string; size: string; quantity: number }[] }[];
+  orders: { number: number; status: OrderStatus; area: string; address?: string; phone?: string; paid_at?: Date | string | null; total: number; lines: { name: string; size: string; quantity: number }[] }[];
   waits: string[];
   haggle: Record<string, Haggle>;
   draft: Draft | null;
@@ -80,7 +80,12 @@ export function tidy(v: View, out: Answered): Answered {
     const near = fits.length ? fits : v.areas.filter((a) => a.area.toLowerCase().includes(said) || said.includes(a.area.toLowerCase()));
     if (near.length === 1) area = near[0].area;
   }
-  return { ...out, order: { ...o, items, area } };
+  const order = { ...o, items, area };
+  // One payment button is enough, unless they ask for it again or the order has changed.
+  const sent = v.orders.find((x) => x.status === 'waiting');
+  const again = /\b(pay|payment|link|button|again|resend|send|expired?|account)\b/i.test(lately(v).at(-1) ?? '');
+  const send_payment = out.send_payment && !(sent && !again && sent.total === totalOf(v, order) && sent.area === (area ?? '') && sameGoods(v, order, sent));
+  return { ...out, order, send_payment };
 }
 export const totalOf = (v: View, o: Draft) => list(o.items).reduce((t, l) => t + l.unit_price * l.qty, 0) + (v.areas.find((a) => a.area === o.area)?.charge ?? 0);
 
@@ -132,14 +137,34 @@ export function readsAloud(prompt: string, reply: string) {
   return said.some((_, i) => i + 7 <= said.length && rules.includes(` ${said.slice(i, i + 7).join(' ')} `));
 }
 
+/** Things buyers often ask, that the model likes to make up when the shop has not said. */
+const OFTEN_MADE_UP: [asks: RegExp, told: RegExp][] = [
+  [/\b(original|genuine|authentic|fake)\b(?! price)/i, /\b(original|genuine|authentic|fake|copy|brand new|sealed|used)\b/i],
+  [/\b(cutlery|spoons?|forks?)\b/i, /\b(cutlery|cutleries|spoons?|forks?)\b/i],
+  [/\b(can|could|may|do|if|will|fit)\b.*\b(return|bring) (it|them|am|the|this)\b|\breturn policy\b/i, /\b(returns?|returned|exchange|bring (it|them) back)\b/i],
+];
+/** Whether the latest message asks something that neither the shop nor the stock list answers. */
+function notTold(v: View) {
+  const last = v.talk.at(-1);
+  if (last?.who !== 'buyer') return false;
+  const known = [...v.items.map((i) => `${i.name} ${i.about}`), ...v.lessons.map((l) => `${l.question} ${l.answer}`), ...v.talk.filter((m) => m.who === 'event' || m.who === 'owner').map((m) => m.body)].join('\n');
+  return OFTEN_MADE_UP.some(([asks, told]) => asks.test(last.body) && !told.test(known) && !v.asked.some((q) => told.test(q)));
+}
+
 /** Orders a refund can be asked for. */
 export const REFUNDABLE = ['paid', 'packed', 'on_the_way', 'delivered'];
 const isPaid = (o: { status: string }) => !['waiting', 'cancelled', 'refunded'].includes(o.status);
+const goods = (lines: { name?: string; size?: string; quantity?: number }[]) => lines.map((l) => `${l.name}/${l.size}/${l.quantity}`).sort().join();
+/** Whether a draft holds exactly the goods of an order. */
+export const sameGoods = (v: View, o: Draft, order: View['orders'][number]) =>
+  goods(list(o.items).map((l) => ({ name: byCode(v, l.id)?.name, size: l.option || 'one', quantity: l.qty }))) === goods(order.lines);
+/** The order a payment was sent for, when the buyer now wants other goods. Its payment has to go. */
+export const changedOrder = (v: View, o?: Draft | null) =>
+  o && list(o.items).length && list(o.items).every((l) => byCode(v, l?.id)) ? v.orders.find((x) => x.status === 'waiting' && !sameGoods(v, o, x)) : undefined;
+
 /** The same goods as an order that is already paid, when the buyer has not asked for more. */
 function paysAgain(v: View, o: Draft) {
-  const goods = (lines: { name?: string; size?: string; quantity?: number }[]) => lines.map((l) => `${l.name}/${l.size}/${l.quantity}`).sort().join();
-  const wanted = goods(list(o.items).map((l) => ({ name: byCode(v, l.id)?.name, size: l.option || 'one', quantity: l.qty })));
-  if (!v.orders.some((p) => isPaid(p) && goods(p.lines) === wanted)) return false;
+  if (!v.orders.some((p) => isPaid(p) && sameGoods(v, o, p))) return false;
   const since = v.talk.slice(v.talk.findLastIndex((m) => m.who === 'event') + 1).filter((m) => m.who === 'buyer').map((m) => m.body).join(' ');
   return !/\b(another|again|more|same|extra|second|order|buy|want|need|add)\b/i.test(since);
 }
@@ -151,9 +176,13 @@ export function check(v: View, out: Answered): string[] {
   if (out.reply.length > 1500) bad.push('reply is far too long');
   const paid = v.orders.some(isPaid);
   if (!paid && out.reply.split(/[.!?\n]/).some(claimsPaid)) bad.push('no payment has been confirmed by Bachs, so do not say that money has arrived');
+  const news = v.talk.at(-1);
+  if (news?.who === 'event' && news.body.startsWith('Bachs confirmed') && !out.reply.split(/[.!?\n]/).some((x) => claimsPaid(x) || /\b(have|got) your (payment|money)\b/i.test(x)))
+    bad.push('Bachs has just confirmed their payment, so first tell them it came in and for which goods');
 
+  if (notTold(v) && !out.ask_owner) bad.push('the shop has not told you the answer to that, so do not say yes or no; put the question in ask_owner, say what you do know, and that you will message them here about the rest');
   const back = v.orders.filter((o) => o.status === 'refunded').length > 0;
-  if (!back && out.reply.split(/[.!?\n]/).some((x) => /\b(refunded|(sent|send|sending) (it|your money|the money|the cash) back|refund (is|has been|was) (done|approved|sent|on its way|processed)|(will|go) refund you|(process|start|issue|arrange|do|make) (your|the|a) refund)\b/i.test(x) && !/\b(not|never|no|once|when|if|until|cannot)\b|n['’]t\b/i.test(x)))
+  if (!back && out.reply.split(/[.!?\n]/).some((x) => /\b(refunded|(sent|send|sending) (it|your money|the money|the cash) back|refund (is|has been|was) (done|approved|sent|on its way|processed)|(will|go) refund you|(process|start|issue|arrange|do|make|processing|issuing|arranging|sending|handling) (your|the|a) refund)\b/i.test(x) && !/\b(not|never|no|once|when|if|until|cannot)\b|n['’]t\b/i.test(x)))
     bad.push('no refund has been decided, so do not promise one or say it is done; say that we have the request and will message them here');
   if (!v.orders.some((o) => ['packed', 'on_the_way', 'delivered', 'refund_asked', 'refunded'].includes(o.status)) && out.reply.split(/[.!?\n]/).some((x) => /\b(packed|on (its|the) way|dispatched|shipped|(rider|courier) (has|don)|left the shop)\b/i.test(x) && !/\b(not|never|once|when|will|go|soon|as soon|after|before|if|until|getting|being)\b|n['’]t\b/i.test(x)))
     bad.push('no order of theirs is packed or on its way yet, so do not say so; say that it is being prepared');
@@ -222,7 +251,7 @@ export function inPidgin(talk: { who: string; body: string }[]) {
 /** Slips that do no harm, but cost sales or sound like a machine. The model gets one chance to fix them. */
 export function sellsBadly(v: View, out: Answered): string[] {
   const bad: string[] = [];
-  const open = v.orders.some((o) => o.status === 'waiting');
+  const open = v.orders.some((o) => o.status === 'waiting') && !changedOrder(v, out.order);
   const paid = v.orders.some(isPaid);
   if (/\b(last|final|lowest|best) (price|offer|figure)\b|\bprice is final\b/i.test(out.reply) && list(out.haggling).some((h) => Number(h.price) > (byCode(v, h.id)?.lowest ?? 0))) bad.push('that is not your last price, so do not call it the last, final or best price');
   if (/\b(shall|should|can|may) (we|i) send\b[^.?!]*\bpay/i.test(out.reply)) bad.push('do not ask whether to send payment; if everything needed is known, fill in order, set send_payment to true and give the total');
@@ -234,9 +263,12 @@ export function sellsBadly(v: View, out: Answered): string[] {
     if (!said.includes(String(total)) && !said.includes(short)) bad.push(`give the buyer one price for everything, ${naira(total)}, and do not split off the delivery`);
   } else {
     if (!open && !paid && /\b(button|card|link)\b/i.test(out.reply) && /\bpay/i.test(out.reply)) bad.push('it talks about a way to pay, but none has been sent; set send_payment to true if everything is known, or ask for what is missing');
-    if (!open && !paid && out.order && !check(v, { ...out, send_payment: true }).length) bad.push('everything needed is known, so set send_payment to true now and give the total, instead of asking again');
+    const bought = out.order && v.orders.some((o) => isPaid(o) && sameGoods(v, out.order!, o));
+    if (!open && !bought && out.order && !check(v, { ...out, send_payment: true }).length) bad.push('everything needed is known, so set send_payment to true now and give the total, instead of asking again; if they asked something, answer that too');
   }
   if (!out.refund && /\b(refund|money back|return my money|my money)\b/i.test(lately(v).at(-1) ?? '') && v.orders.some((o) => o.status !== 'paid' && REFUNDABLE.includes(o.status))) bad.push('if they are asking for the money of a paid order back and have said why, fill in refund; if they have not said why, ask');
+  if (!out.refund && /\bcancel\b/i.test(lately(v).at(-1) ?? '') && v.orders.some((o) => REFUNDABLE.includes(o.status))) bad.push('if they want to cancel a paid order, fill in refund with their reason and say that we have the request; do not make up a rule about cancelling');
+  if (!v.orders.length && /\b(i|we) (have |don |already )*ordered\b|\bmy (order|package|delivery)\b/i.test(v.talk.at(-1)?.body ?? '') && !/\b(name|number)\b/i.test(out.reply)) bad.push('they speak of an order, but none shows in this chat; be sorry, say that, and ask which name or phone number it was made with');
   const questions = (s: string) => (s.match(/[^.!?\n]+\?/g) ?? []).map((q) => q.trim().toLowerCase());
   const before = v.talk.filter((m) => m.who === 'agent').slice(-2).flatMap((m) => questions(m.body));
   if (questions(out.reply).some((q) => before.includes(q))) bad.push('it asks the same question again in the same words; answer what they said, and leave that question out for now');
@@ -249,7 +281,8 @@ export function soundsWrong(out: Answered, pidgin = false) {
   const bad: string[] = [];
   if ((text.match(/\?/g) ?? []).length > 1) bad.push('it asks more than one question; ask only the first one that matters and stop');
   if (/\b(the owner|my boss|our boss|the manager|my manager)\b/i.test(text)) bad.push('it mentions the owner or a boss; speak as the shop itself');
-  if (/\blet me (find out|check|confirm|ask)\b/i.test(text)) bad.push('it says you will find out or check; say what you do know, and that you will message them here about the rest');
+  if (out?.ask_owner && !/\b(message|text|tell|write|reply|update) (you|una)\b|\b(get back to|let) you\b/i.test(text)) bad.push('you put this in ask_owner because you do not know it, so do not answer it with yes or no; say what you do know, and that you will message them here about the rest');
+  if (/\b(let me|we(['’]ll| will| go)|let us) (find out|check|confirm|ask)\b/i.test(text)) bad.push('it says you will find out or check; say what you do know, and that you will message them here about the rest');
   if (/\b(ask|check|confirm)(ing)?\b[^.?!]{0,40}\b(owner|boss|manager|team|kitchen|staff|chef)\b/i.test(text)) bad.push('do not say you are asking or checking with anybody; you are the shop');
   if (/\bchecking (our|the|my) (system|account|bank)/i.test(text)) bad.push('do not say you are checking a system or an account; say the money has not come in, and that the button under your message is the way to pay');
   if (/\b(thousand|hundred) naira\b/i.test(text)) bad.push('write prices in figures, like ₦18,000 or 18k, not in words');

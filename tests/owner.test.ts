@@ -339,3 +339,13 @@ test('when Google is busy, the buyer is answered a little later, and the owner i
   await alerts(o.id);
   assert.match(o.last(), /could not answer Halima, who wrote “sneakers”/);
 });
+
+test('a change is never done again because of an older message', async () => {
+  const o = await owner();
+  const up = { type: 'price' as const, id: o.code, how: 'add' as const, number: 500 };
+  await say(o, 'increase the sneakers by 500', { changes: [up] });
+  assert.equal((await o.row()).price, 20500);
+  const prompts = await say(o, 'free delivery to yaba this week', { changes: [up] }, { changes: [{ type: 'area', shop: 's1', name: 'Yaba', number: 0 }] });
+  assert.match(prompts[1], /did not write 500 now/);
+  assert.equal((await o.row()).price, 20500);
+});

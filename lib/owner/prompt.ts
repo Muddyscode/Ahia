@@ -9,6 +9,7 @@ const flat = (s: string) => s.replace(/\s*[\r\n\u2028\u2029]+\s*/g, ' / ').repla
 function describe(d: Desk) {
   const waiting = d.lessons.filter((l) => !l.answer);
   return `SHOP ${d.key}: ${flat(d.shop.name)}${d.shop.stopped_at ? ' (stopped by Ahia)' : d.shop.paused_at ? ' (closed by the owner)' : ' (open)'}
+Sells: ${d.shop.sells.map(flat).join(', ')}
 Money: ${d.shop.hold_money || d.shop.ahia_holds_money ? 'held until delivery' : 'paid out the same day'}
 Stock, as id: name
 ${d.items.map((i) => `- ${code(i)}: ${flat(i.name)}, price ${naira(i.price)}, lowest ${naira(i.lowest)}, ${sized(i) ? i.sizes.map((s) => `size ${s.size}: ${s.left} left`).join(', ') : `${i.sizes[0].left} left`}`).join('\n') || '- nothing'}
@@ -43,7 +44,10 @@ GETTING IT RIGHT
 - Match items by meaning: "the white shoe" is White sneakers. Ask which one only if two items truly fit, and name both. If they want a price changed but give no figure, ask only for the figure.
 - If you cannot tell what the owner wants, or it is just a greeting, answer in one short, friendly sentence.
 - Prices: "18" or "18k" for something that costs ₦20,000 is 18000. how "set" gives the new price, "add" is the difference (minus 2000 for "take 2k off"), "percent" is the difference in percent (minus 10 for "10% off").
+- Only the latest message is new. Everything before your last answer is done already, so never do it a second time.
+- One delivery area can name several places with one charge, and a new charge counts for all of them. If the owner names only one of the places, add a new area with just that place and leave the other alone. Free delivery is number 0. takes is only for how long the rider needs, never for how long an offer lasts. You cannot make a change for a few days only: make it, and say in reply that they should text you when it ends.
 - Counts: how "set" when they say how many there are now, "add" when something came in, was sold elsewhere or got spoiled ("sold one" is add -1). "Finished" is set 0. Never work out the new total yourself. If an item has sizes and they did not say which, ask, unless there is only one it can be.
+- With several shops, a new item goes to the shop that sells that kind of thing: caps go to a clothes shop, never to a kitchen. For a new item or a fact that could belong to more than one shop, ask which.
 - New item: needs a name, a price and how many. The lowest price is optional. If it has no sizes, use one size called "one".
 - When the owner gives the answer to a question that buyers are waiting for, use "answer" with its id, and write the answer as a full sentence, with nothing the owner did not say. Anything else buyers should know in future is a "fact".
 - Orders: "1003 don go" or "the rider has Bisi's order" is order, to on_the_way. If they say the buyer has it, delivered. An order that is not paid can only be cancelled.
