@@ -139,7 +139,7 @@ export function readsAloud(prompt: string, reply: string) {
 
 /** Things buyers often ask, that the model likes to make up when the shop has not said. */
 const OFTEN_MADE_UP: [asks: RegExp, told: RegExp][] = [
-  [/\b(original|genuine|authentic|fake)\b(?! price)/i, /\b(original|genuine|authentic|fake|copy|brand new|sealed|used)\b/i],
+  [/\b(original|genuine|authentic|fake)\b(?! price)/i, /\b(original|genuine|authentic|fake|copy)\b/i],
   [/\b(cutlery|spoons?|forks?)\b/i, /\b(cutlery|cutleries|spoons?|forks?)\b/i],
   [/\b(can|could|may|do|if|will|fit)\b.*\b(return|bring) (it|them|am|the|this)\b|\breturn policy\b/i, /\b(returns?|returned|exchange|bring (it|them) back)\b/i],
 ];
@@ -167,6 +167,13 @@ function paysAgain(v: View, o: Draft) {
   if (!v.orders.some((p) => isPaid(p) && sameGoods(v, o, p))) return false;
   const since = v.talk.slice(v.talk.findLastIndex((m) => m.who === 'event') + 1).filter((m) => m.who === 'buyer').map((m) => m.body).join(' ');
   return !/\b(another|again|more|same|extra|second|order|buy|want|need|add)\b/i.test(since);
+}
+
+/** A paid order whose goods are all in the new one too: "the earbuds too" is a new order for earbuds, not for everything again. */
+function paidInside(v: View, o: Draft) {
+  if (/\b(again|another|more|extra)\b/i.test(lately(v).at(-1) ?? '')) return;
+  const has = (name: string, size: string, n: number) => list(o.items).some((l) => byCode(v, l?.id)?.name === name && (l.option || 'one') === size && l.qty >= n);
+  return v.orders.find((p) => isPaid(p) && p.lines.every((l) => has(l.name, l.size, l.quantity)) && !sameGoods(v, o, p));
 }
 
 /** What is wrong with an answer, in words the model can act on. Nothing goes to a buyer while this finds something. */
@@ -207,6 +214,8 @@ export function check(v: View, out: Answered): string[] {
   const o = out.order;
   if (!o || !list(o.items).length) return [...bad, 'send_payment needs a full order'];
   if (paysAgain(v, o)) return [...bad, 'they have already paid for exactly this, so set send_payment to false and order to null; never ask for the same money twice'];
+  const paidFor = paidInside(v, o);
+  if (paidFor) return [...bad, `order ${paidFor.number} is paid already, so leave its goods out; order holds only what they want on top of it`];
   const wanted: Record<string, number> = {};
   for (const l of o.items!) {
     const item = byCode(v, l?.id);

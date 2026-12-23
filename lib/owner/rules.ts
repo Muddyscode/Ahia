@@ -142,6 +142,8 @@ export function checkChange(v: OwnerView, c: Change, trusted = false, together: 
     case 'fact': return c.text?.trim() && c.question?.trim() ? '' : 'a fact needs the question a buyer would ask, and the text of the answer';
     case 'area':
       if (!area && !c.name?.trim()) return 'an area needs a name';
+      // "Free delivery to Yaba" must not turn "Yaba, Surulere, Ikeja" into Yaba alone.
+      if (area && area.area.includes(',') && c.name && c.name !== area.area && area.area.toLowerCase().includes(c.name.trim().toLowerCase())) return `${area.area} is one area with one charge; for ${c.name} alone, add a new area: leave id empty, and give shop, name and number`;
       if (!area || c.number !== undefined) return count(c.number) && heard(c.number) ? '' : 'the owner did not write that charge; ask for it';
       if (/\d{3}|\dk\b/i.test(v.talk.findLast((m) => m.who === 'owner')?.body ?? '') && !trusted) return 'the owner wrote a figure, so put the new charge in number';
       return (c.takes && c.takes !== area.takes) || (c.name && c.name !== area.area) ? '' : 'this changes nothing about the area; put the new charge in number';
@@ -167,7 +169,7 @@ export function checkChange(v: OwnerView, c: Change, trusted = false, together: 
 
 /** Models sometimes write the new price under "price" instead of "number". It is clear what they mean. */
 export const tidyOwner = (out: OwnerAnswer): OwnerAnswer =>
-  out && { ...out, changes: list(out.changes).map((c) => (c && ['price', 'lowest', 'area'].includes(c.type) && c.number === undefined ? { ...c, number: c.price || c.lowest || undefined } : c)) };
+  out && { ...out, changes: list(out.changes).map((c) => (c && ['price', 'lowest', 'area'].includes(c.type) && c.number === undefined ? { ...c, number: c.type === 'area' ? c.price ?? undefined : c.price || c.lowest || undefined } : c)) };
 
 /** What is wrong with a whole answer, in words the model can act on. */
 export function checkOwner(v: OwnerView, out: OwnerAnswer, prompt: string): string[] {

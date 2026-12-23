@@ -349,3 +349,13 @@ test('a change is never done again because of an older message', async () => {
   assert.match(prompts[1], /did not write 500 now/);
   assert.equal((await o.row()).price, 20500);
 });
+
+test('a charge for one place does not touch the others in its area', async () => {
+  const { checkChange, tidyOwner } = await import('../lib/owner/rules');
+  const area = { id: 'aaaaaaaa-0', area: 'Yaba, Surulere, Ikeja', courier: '', charge: 1500, takes: '' };
+  const v = { shops: [{ key: 's1', shop: {}, items: [], areas: [area], lessons: [], orders: [] }], talk: [{ who: 'owner', body: 'free delivery to yaba this week' }] } as unknown as import('../lib/owner/rules').OwnerView;
+  const [c] = tidyOwner({ reply: '', changes: [{ type: 'area', id: 'aaaaaaaa', name: 'Yaba', price: 0 }] }).changes!;
+  assert.equal(c.number, 0);
+  assert.match(checkChange(v, c), /add a new area/);
+  assert.equal(checkChange(v, { type: 'area', shop: 's1', name: 'Yaba', number: 0 }), '');
+});

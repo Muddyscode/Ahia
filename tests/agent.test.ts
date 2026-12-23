@@ -415,3 +415,14 @@ test('delivery promises look at the clock in Lagos', async () => {
   assert.match(takesNow(takes, new Date('2026-12-23T13:00:00Z')), /from now: next day\)$/);
   assert.equal(takesNow('2 to 4 days'), '2 to 4 days');
 });
+
+test('goods that are paid for are not charged again with the next order', async () => {
+  const { check } = await import('../lib/agent/rules');
+  const v = await view('I want one earbuds too, same address');
+  v.items.push({ ...v.items[0], id: '87654321-0000', name: 'Earbuds', price: 18000, lowest: 15000 });
+  v.orders = [{ number: 7, status: 'paid', total: 332000, area: 'Yaba, Surulere', lines: [{ name: 'iPhone 12', size: 'one', quantity: 1 }] }] as unknown as typeof v.orders;
+  const buds = { id: '87654321', option: 'one', qty: 1, unit_price: 18000 };
+  const place = { area: 'Yaba, Surulere', address: '3 Herbert Macaulay', phone: '08099998888' };
+  assert.match(check(v, { reply: 'Total ₦350,000.', send_payment: true, order: { ...place, items: [{ id: '12345678', option: 'one', qty: 1, unit_price: 330000 }, buds] } })[0], /order 7 is paid already/);
+  assert.deepEqual(check(v, { reply: '₦20,000 delivered.', send_payment: true, order: { ...place, items: [buds] } }), []);
+});
