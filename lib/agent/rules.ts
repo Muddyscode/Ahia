@@ -205,7 +205,11 @@ export function check(v: View, out: Answered): string[] {
     const item = byCode(v, h?.id);
     if (!item) { bad.push(`unknown item ${h?.id}`); continue; }
     const low = canGoTo(item, roundOf(v, item).round);
-    const offer = offerIn(lately(v).at(-1) ?? '', item.price);
+    const last = lately(v).at(-1) ?? '';
+    // "27k for all" of three is ₦9,000 each.
+    const many = [...list(out.order?.items), ...list(v.draft?.items)].find((l) => l?.id === h.id && l.qty > 1)?.qty ?? 1;
+    const whole = many > 1 ? offerIn(last, item.price * many) : null;
+    const offer = offerIn(last, item.price) ?? (whole && Math.floor(whole / many));
     if (offer && offer >= low && Number(h.price) < offer) bad.push(`the buyer offered ${naira(offer)} for ${item.name} themselves, so take ${naira(offer)}`);
     if (!(Number(h.price) >= low)) bad.push(`${item.name} cannot go below ${naira(low)} in this message`);
   }
@@ -263,7 +267,10 @@ export function sellsBadly(v: View, out: Answered): string[] {
   const open = v.orders.some((o) => o.status === 'waiting') && !changedOrder(v, out.order);
   const paid = v.orders.some(isPaid);
   if (/\b(last|final|lowest|best) (price|offer|figure)\b|\bprice is final\b/i.test(out.reply) && list(out.haggling).some((h) => Number(h.price) > (byCode(v, h.id)?.lowest ?? 0))) bad.push('that is not your last price, so do not call it the last, final or best price');
-  if (/\b(shall|should|can|may) (we|i) send\b[^.?!]*\bpay/i.test(out.reply)) bad.push('do not ask whether to send payment; if everything needed is known, fill in order, set send_payment to true and give the total');
+  if (ASKS_TO_SEND.test(out.reply)) {
+    const missing = check(v, { ...out, send_payment: true });
+    bad.push(`do not ask whether to send payment; if everything needed is known, fill in order, set send_payment to true and give the total${missing.length ? `. Not right in order yet: ${missing.join('; ')}` : ''}`);
+  }
   if (/\bfull name\b/i.test(out.reply)) bad.push('do not ask for a full name; any name is enough, and a name is not needed to send payment');
   if (out.send_payment && out.order && !open) {
     const total = totalOf(v, out.order);
@@ -317,16 +324,30 @@ export function haggleAfter(v: View, out: Answered) {
   return next;
 }
 
+const ASKS_TO_SEND = /\b(shall|should|can|may) (we|i) send\b[^.?!]*\bpay/i;
+/** "Shall we send payment?" with a complete order: the model asks even when told not to, and then no payment comes. So send it. */
+export function sendsIt(v: View, out: Answered): Answered {
+  if (!out?.reply || out.send_payment || !ASKS_TO_SEND.test(out.reply)) return out;
+  const known = Object.fromEntries(Object.entries(out.order ?? {}).filter(([, x]) => x && (!Array.isArray(x) || x.length)));
+  const full = tidy(v, { ...out, order: { ...v.draft, ...known }, send_payment: true });
+  if (!full.send_payment || check(v, full).length) return out;
+  const total = totalOf(v, full.order!);
+  const rest = (out.reply.match(/[^.!?]+(?:[.!?]+(?=\s|$)|[.!?](?=\S)|$)/g) ?? []).filter((s) => !ASKS_TO_SEND.test(s)).join('').trim();
+  const said = rest.replace(/[,\s]/g, '').toLowerCase();
+  const reply = said.includes(String(total)) || said.includes(`${total / 1000}k`) ? rest : `${rest} ${inPidgin(v.talk) ? `Everything na ${naira(total)}.` : `That is ${naira(total)} in total.`}`.trim();
+  return { ...full, reply };
+}
+
 export type Ask = (prompt: string) => Promise<Answered>;
 /** One answer: ask, check, let the model correct itself once, and otherwise say something safe. */
 export async function think(v: View, prompt: string, ask: Ask): Promise<Answered> {
   const problems = (out: Answered) => [...check(v, out), ...(readsAloud(prompt, String(out?.reply ?? '')) ? ['it repeats your instructions; write only what the shop would say to the buyer'] : [])];
   if (healthUnknown(v)) return healthAnswer(v);
-  const first = tidy(v, await ask(prompt));
+  const first = sendsIt(v, tidy(v, await ask(prompt)));
   const wrong = problems(first);
   const bad = [...wrong, ...(first?.reply ? [...sellsBadly(v, first), ...soundsWrong(first, inPidgin(v.talk))] : [])];
   if (!bad.length) return first;
-  const second = tidy(v, await ask(`${prompt}\n\nYour last answer was ${JSON.stringify(first)}\nIt cannot be used: ${bad.join('; ')}. Write a new answer that fixes this and keeps the rest. The buyer never saw the last one.`));
+  const second = sendsIt(v, tidy(v, await ask(`${prompt}\n\nYour last answer was ${JSON.stringify(first)}\nIt cannot be used: ${bad.join('; ')}. Write a new answer that fixes this and keeps the rest. The buyer never saw the last one.`)));
   if (!problems(second).length) return second;
   // Rewording can lose the question for the owner.
   const both = second && { ...second, ask_owner: second.ask_owner || first?.ask_owner };

@@ -359,3 +359,11 @@ test('a charge for one place does not touch the others in its area', async () =>
   assert.match(checkChange(v, c), /add a new area/);
   assert.equal(checkChange(v, { type: 'area', shop: 's1', name: 'Yaba', number: 0 }), '');
 });
+
+test('an owner who changes something for a while hears that it does not end by itself', async () => {
+  const o = await owner();
+  await say(o, 'sneakers 18k this week', { changes: [{ type: 'price', id: o.code, how: 'set', number: 18000 }] });
+  assert.match(o.last(), /stays like this until you text me/);
+  await say(o, 'sneakers 19k', { changes: [{ type: 'price', id: o.code, how: 'set', number: 19000 }] });
+  assert.doesNotMatch(o.last(), /stays like this/);
+});

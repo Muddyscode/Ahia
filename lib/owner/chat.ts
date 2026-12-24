@@ -214,6 +214,8 @@ async function save(chat: ChatRow, v: OwnerView, changes: Change[], waiting: Cha
       if (did.later) later.push(did.later);
     }
     if (more && !(changes.length && repeats(more, lines.join(' '), last.body))) lines.push(more);
+    // Nothing ends by itself, so an owner who says "this week" has to know that.
+    if (!more.includes('text me') && lines.length && changes.some((c) => ['price', 'area'].includes(c.type)) && /\b(this (week|weekend|month)|today|tomorrow|for now|until|till|(just|only) for)\b/i.test(last.body)) lines.push('It stays like this until you text me to change it.');
     if (waiting.length) lines.push(`Should I ${waiting.map((c) => askFirst(v, c)).join(', and ')}? Reply YES and I will do it.`);
     const [m] = await q<{ id: string }>(`insert into owner_messages (owner_id, who, body, web) values ($1, 'ahia', $2, $3) returning id::text`, [chat.owner_id, lines.join('\n'), last.web]);
     await q('update owner_chats set answered_id = $2, pending = $3 where owner_id = $1',

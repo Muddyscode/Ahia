@@ -426,3 +426,30 @@ test('goods that are paid for are not charged again with the next order', async 
   assert.match(check(v, { reply: 'Total ₦350,000.', send_payment: true, order: { ...place, items: [{ id: '12345678', option: 'one', qty: 1, unit_price: 330000 }, buds] } })[0], /order 7 is paid already/);
   assert.deepEqual(check(v, { reply: '₦20,000 delivered.', send_payment: true, order: { ...place, items: [buds] } }), []);
 });
+
+test('an offer for several at once is not undercut either', async () => {
+  const { check } = await import('../lib/agent/rules');
+  const v = await view('950k for all 3');
+  const order = { items: [{ id: '12345678', option: 'one', qty: 3, unit_price: 316000 }] };
+  const [low, taken] = [316000, 324000].map((price) => check(v, { reply: 'ok', order, haggling: [{ id: '12345678', price }] }));
+  assert.equal(low.some((b) => /offered/.test(b)), false, 'below what we may take yet, so it is no offer to take');
+  assert.deepEqual(taken, []);
+  v.talk[0].body = '975k for all 3';
+  assert.match(check(v, { reply: '972k', order, haggling: [{ id: '12345678', price: 324000 }] })[0], /offered ₦325,000/);
+  assert.deepEqual(check(v, { reply: '975k is fine', order, haggling: [{ id: '12345678', price: 325000 }] }), []);
+});
+
+test('"Shall we send payment?" with a full order sends it', async () => {
+  const { sendsIt, sellsBadly } = await import('../lib/agent/rules');
+  const v = await view('Yaba, 3 Herbert Macaulay, 08099998888');
+  const order = { items: [{ id: '12345678', option: 'one', qty: 1, unit_price: 330000 }], area: 'Yaba, Surulere', address: '3 Herbert Macaulay', phone: '08099998888' };
+  const out = sendsIt(v, { reply: 'That is 332,000 in total. Shall we send payment?', order });
+  assert.deepEqual([out.reply, out.send_payment], ['That is 332,000 in total.', true]);
+  assert.equal(sendsIt(v, { reply: 'Got it. Shall we send payment?', order }).reply, 'Got it. That is ₦332,000 in total.');
+  v.draft = order;
+  assert.equal(sendsIt(v, { reply: 'Shall we send payment?', order: { items: order.items } }).send_payment, true, 'what was known before still counts');
+  v.draft = null;
+  const short = { reply: 'Shall we send payment?', order: { ...order, address: '' } };
+  assert.equal(sendsIt(v, short).send_payment, undefined);
+  assert.match(sellsBadly(v, short)[0], /address is missing/);
+});
