@@ -31,9 +31,9 @@ export function readItem(data: FormData): ItemInput | { error: string } {
   const name = text('name').slice(0, 80);
   if (!name) return { error: 'What is it called?' };
   const price = readMoney(text('price'));
-  if (!price) return { error: 'Write the price in naira, such as 20,000.' };
+  if (price === null || price === 0) return { error: 'Write the price in naira, such as 20,000.' };
   const lowest = text('lowest') ? readMoney(text('lowest')) : price;
-  if (!lowest || lowest > price) return { error: 'Your lowest price cannot be more than the price.' };
+  if (lowest === null || lowest === 0 || lowest > price) return { error: 'Your lowest price cannot be more than the price.' };
   const count = text('count');
   if (count && !/^\d{1,5}$/.test(count)) return { error: 'How many do you have? Write a number.' };
   const sizes = text('sizes') ? readSizes(text('sizes')) : [{ size: 'one', left: count ? Number(count) : 1 }];

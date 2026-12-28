@@ -121,7 +121,7 @@ async function play(name: string) {
   const show = async (quiet = false) => {
     const news = await run<{ id: number; body: string; shown: string[]; total: number | null }>(
       `select m.id::int, m.body, m.shown, (select goods_total + delivery from orders o where o.id = m.order_id) as total from messages m where chat_id = $1 and who = 'agent' and m.id > $2 order by m.id`, [chat, seen]);
-    for (const m of news) { seen = m.id; out.push(`  SHOP: ${m.body}${m.shown.length ? ` [${m.shown.length} pictures]` : ''}${m.total ? ` [PAY ₦${m.total}]` : ''}`); }
+    for (const m of news) { seen = m.id; out.push(`  SHOP: ${m.body}${m.shown.length ? ` [${m.shown.length} pictures]` : ''}${typeof m.total === 'number' ? ` [PAY ₦${m.total}]` : ''}`); }
     if (!news.length && !quiet) out.push('  !! no answer');
   };
   try {

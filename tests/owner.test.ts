@@ -367,3 +367,43 @@ test('an owner who changes something for a while hears that it does not end by i
   await say(o, 'sneakers 19k', { changes: [{ type: 'price', id: o.code, how: 'set', number: 19000 }] });
   assert.doesNotMatch(o.last(), /stays like this/);
 });
+
+test('a new charge is not lost behind another change to the same area', async () => {
+  const { run } = await load();
+  const o = await owner();
+  const [a] = await run<{ id: string }>(`insert into delivery_areas (shop_id, area, charge) values ($1, 'Lekki', 3000) returning id`, [o.shop]);
+  const change = (c: object) => ({ changes: [{ type: 'area' as const, id: a.id.slice(0, 8), takes: 'same day', ...c }] });
+  assert.match((await say(o, 'delivery to lekki is now 3500, same day', change({}), change({ number: 3500 })))[1], /new charge in number/);
+  assert.equal(o.last(), 'Delivery to Lekki is ₦3,500, same day.');
+});
+
+test('the report and the line about a change are written once, by the app', async () => {
+  const o = await owner();
+  await sale(o);
+  await say(o, 'how was today', { report: 'today', reply: 'Black boots sold best.' });
+  assert.match(o.last(), /1 paid order today/);
+  assert.doesNotMatch(o.last(), /boots/);
+  await say(o, 'sneakers are 18k', { changes: [{ type: 'price', id: o.code, how: 'set', number: 18000 }], reply: 'White sneakers are now ₦18,000.' });
+  assert.equal(o.last().match(/18,000/g)?.length, 1);
+});
+
+test('the timer answers buyers who were left waiting', async () => {
+  const { run, tellOwners } = await load();
+  const o = await owner();
+  const [c] = await run<{ id: string }>(`insert into chats (shop_id, app, app_user, stuck, tries, changed_at) values ($1, 'try', 'waiting', true, 1, now() - interval '1 minute') returning id`, [o.shop]);
+  await run(`insert into messages (chat_id, who, body) values ($1, 'buyer', 'hello?')`, [c.id]);
+  // A closed shop answers without any model, so this needs no Google.
+  await run('update shops set paused_at = now() where id = $1', [o.shop]);
+  await tellOwners();
+  assert.equal((await run('select 1 from messages where chat_id = $1 and who = $2', [c.id, 'agent'])).length, 1);
+});
+
+/** As in agent.test.ts: only the instructions stop these. If you reword one, play it again with `npm run live:owner`. */
+test('the instructions for the owner’s chat still say what past chats taught us', async () => {
+  const { ownerPrompt } = await import('../lib/owner/prompt');
+  const { lookAtShops } = await load();
+  const prompt = ownerPrompt(await lookAtShops((await owner()).id, [{ who: 'owner', body: 'add caps' }]), 'today');
+  assert.match(prompt, /new item goes to the shop that sells that kind of thing/, 'caps were added to a kitchen');
+  assert.match(prompt, /who asked is not known/, 'it made up the name of who asked');
+  assert.match(prompt, /percent" is the difference/, '"10% off" put the price up');
+});

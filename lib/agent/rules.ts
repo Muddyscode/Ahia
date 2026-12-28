@@ -1,6 +1,6 @@
 import { naira } from '@/lib/money';
 import type { Area, ItemRow, ShopRow } from '@/lib/shop-data';
-import type { OrderStatus } from '@/lib/orders';
+import { COUNTED, type OrderStatus } from '@/lib/orders';
 
 /** Everything the agent may know in one chat, read fresh before every answer. */
 export type View = {
@@ -101,7 +101,7 @@ export function offerIn(message: string, price: number): number | null {
 export function offerFor(v: View, i: ItemRow) {
   const last = v.talk.filter((m) => m.who === 'buyer').at(-1)?.body ?? '';
   const offer = i.lowest < i.price ? offerIn(last, i.price) : null;
-  if (!offer) return null;
+  if (offer === null) return null;
   return { offer, take: offer >= canGoTo(i, roundOf(v, i).round) };
 }
 
@@ -152,8 +152,8 @@ function notTold(v: View) {
 }
 
 /** Orders a refund can be asked for. */
-export const REFUNDABLE = ['paid', 'packed', 'on_the_way', 'delivered'];
-const isPaid = (o: { status: string }) => !['waiting', 'cancelled', 'refunded'].includes(o.status);
+export const REFUNDABLE: OrderStatus[] = ['paid', 'packed', 'on_the_way', 'delivered'];
+const isPaid = (o: { status: OrderStatus }) => COUNTED.includes(o.status);
 const goods = (lines: { name?: string; size?: string; quantity?: number }[]) => lines.map((l) => `${l.name}/${l.size}/${l.quantity}`).sort().join();
 /** Whether a draft holds exactly the goods of an order. */
 export const sameGoods = (v: View, o: Draft, order: View['orders'][number]) =>
@@ -209,8 +209,8 @@ export function check(v: View, out: Answered): string[] {
     // "27k for all" of three is ₦9,000 each.
     const many = [...list(out.order?.items), ...list(v.draft?.items)].find((l) => l?.id === h.id && l.qty > 1)?.qty ?? 1;
     const whole = many > 1 ? offerIn(last, item.price * many) : null;
-    const offer = offerIn(last, item.price) ?? (whole && Math.floor(whole / many));
-    if (offer && offer >= low && Number(h.price) < offer) bad.push(`the buyer offered ${naira(offer)} for ${item.name} themselves, so take ${naira(offer)}`);
+    const offer = offerIn(last, item.price) ?? (whole === null ? null : Math.floor(whole / many));
+    if (offer !== null && offer >= low && Number(h.price) < offer) bad.push(`the buyer offered ${naira(offer)} for ${item.name} themselves, so take ${naira(offer)}`);
     if (!(Number(h.price) >= low)) bad.push(`${item.name} cannot go below ${naira(low)} in this message`);
   }
 

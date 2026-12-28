@@ -9,7 +9,7 @@ import { areasOf, itemsOf, lessonsOf, ordersOf, today, yoursOf, type ShopRow } f
 import { telegram } from '@/lib/telegram-api';
 import { report } from './news';
 import { ownerPrompt } from './prompt';
-import { checkChange, checkOwner, find, needsYes, newPrice, numbersIn, saysYes, tidyOwner, totalOf, type Change, type OwnerAnswer, type OwnerView } from './rules';
+import { checkChange, checkOwner, find, needsYes, newPrice, numbersIn, priceOf, saysYes, tidyOwner, totalOf, type Change, type OwnerAnswer, type OwnerView } from './rules';
 
 export type AskOwner = (prompt: string) => Promise<OwnerAnswer>;
 export type OwnerTools = { ask?: AskOwner; pause?: number };
@@ -128,11 +128,12 @@ async function apply(q: Run, v: OwnerView, c: Change): Promise<{ line: string; l
       return { line: now.left_count ? `${label}: ${now.left_count} left.${aside}` : `${label}: finished.${open}`, later: () => tellWaiting(shop.id) };
     }
     case 'add_item': {
+      const lowest = priceOf(c.lowest);
       const [row] = await q<{ id: string }>('insert into items (shop_id, name, about, price, lowest) values ($1, $2, $3, $4, $5) returning id',
-        [shop.id, title(c.name!), (c.about ?? '').trim().slice(0, 600), c.price, c.lowest || c.price]);
+        [shop.id, title(c.name!), (c.about ?? '').trim().slice(0, 600), c.price, lowest ?? c.price]);
       for (const [n, s] of c.sizes!.entries()) await q('insert into stock values ($1, $2, $3, $4) on conflict do nothing', [row.id, s.size?.trim().slice(0, 20) || 'one', n, s.left]);
       const total = c.sizes!.reduce((t, s) => t + s.left, 0);
-      return { line: `${title(c.name!)}: added to ${many ? shop.name : 'your shop'}. ${naira(c.price!)}, ${total} in stock${c.lowest && c.lowest < c.price! ? `, not below ${naira(c.lowest)}` : ', no bargaining'}. Add its picture on the dashboard.`, later: () => tellWaiting(shop.id) };
+      return { line: `${title(c.name!)}: added to ${many ? shop.name : 'your shop'}. ${naira(c.price!)}, ${total} in stock${lowest !== undefined && lowest < c.price! ? `, not below ${naira(lowest)}` : ', no bargaining'}. Add its picture on the dashboard.`, later: () => tellWaiting(shop.id) };
     }
     case 'remove_item':
       await q('update items set removed_at = now() where id = $1', [item!.id]);

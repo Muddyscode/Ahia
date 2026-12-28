@@ -19,7 +19,7 @@ export async function publicShop(slug: string): Promise<PublicShop | null> {
     sizes: i.sizes.filter((z) => z.left && z.size !== 'one').map((z) => z.size),
     left: leftOf(i) === 0 ? 'none' : leftOf(i) === 1 ? 'last' : 'some',
   }));
-  return { slug: s.slug, name: s.name, line: s.line, colour: s.colour, closed: Boolean(s.paused_at || s.stopped_at), app: s.chat_app, handle: s.chat_handle, bot: s.chat_app === 'tg' ? await botName() : null, items };
+  return { slug: s.slug, name: s.name, line: s.line, colour: s.colour, closed: s.paused_at !== null || s.stopped_at !== null, app: s.chat_app, handle: s.chat_handle, bot: s.chat_app === 'tg' ? await botName() : null, items };
 }
 
 /** Opens the buyer's own chat app, with the first message already written where the app allows it. */

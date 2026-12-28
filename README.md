@@ -8,7 +8,8 @@ A shop that sells through chat. Buyers write in the apps they already use; Ahia 
 npm install
 npm run dev        # http://localhost:3000, in test mode
 npm test
-npm run typecheck
+npm run check      # types, lint, tests, build, and every page on a small phone
+npm run prove      # puts every old bug back, and expects a check to catch it
 npm run live       # plays test chats on Google's real models, about 4 minutes on the free plan
 npm run live:owner # the same, for an owner running two shops by message
 npm run build
@@ -30,6 +31,15 @@ Copy `.env.example` to `.env`, then fill in:
 To run your shop from Telegram, open More, Text Ahia and connect your own Telegram.
 
 Restart the site after changing `.env`. Nothing needs to be online: the site asks Telegram for new messages. In test mode the Pay button in the chat only pretends.
+
+## Bugs happen once
+
+GitHub runs all checks after every push (`.github/workflows/checks.yml`). When you fix a bug:
+
+1. Pick the simplest check that would have caught it: a type, then a lint rule, then a table rule, then a small test, and a browser only if nothing else can see it.
+2. Add the bug to `checks/old-bugs.ts`, as the edit that brings it back. `npm run prove` then expects a check to fail, for good.
+
+Table files in `db/` never change once they are pushed; put changes in a new file. `npm run screens` finds new pages by itself. What the real model says is not checked on GitHub: play it with `npm run live`.
 
 ## What is here
 

@@ -34,6 +34,9 @@ export function find(v: OwnerView, c: Change) {
   return { desk, item, size, order: desk?.orders.find(has), lesson: desk?.lessons.find(has), area: desk?.areas.find(has) };
 }
 
+/** An empty price comes back from the model as 0 or null, and both mean that the owner named none. A delivery charge of 0 is real, so this is never for charges. */
+export const priceOf = (n?: number | null) => (typeof n === 'number' && n > 0 ? n : undefined);
+
 export function newPrice(old: number, c: Change) {
   const n = Number(c.number);
   if (c.how === 'percent') return Math.round((old * (1 + n / 100)) / 50) * 50;
@@ -131,10 +134,11 @@ export function checkChange(v: OwnerView, c: Change, trusted = false, together: 
       return c.how === 'add' && left + Number(c.number) < 0 ? `only ${left} are written down for ${item.name}; tell the owner that and ask how many are left` : '';
     }
     case 'add_item': {
+      const lowest = priceOf(c.lowest);
       if (!c.name?.trim() || !money(c.price) || !list(c.sizes).length) return 'a new item needs a name, a price and how many there are; ask for what is missing';
       if (desk.items.some((i) => i.name.toLowerCase() === c.name!.trim().toLowerCase())) return `${c.name} is already in the shop; change that one`;
-      if (!heard(c.price) || (c.lowest && !heard(c.lowest))) return 'the owner did not write that price; ask for it';
-      if (c.lowest && (!money(c.lowest) || c.lowest > c.price!)) return 'the lowest price cannot be more than the price';
+      if (!heard(c.price) || (lowest !== undefined && !heard(lowest))) return 'the owner did not write that price; ask for it';
+      if (lowest !== undefined && (!money(lowest) || lowest > c.price!)) return 'the lowest price cannot be more than the price';
       return list(c.sizes).every((s) => count(s?.left) && heard(s.left)) ? '' : 'ask how many there are; the owner did not say';
     }
     case 'remove_item': return item ? '' : `there is no item ${c.id}`;
@@ -169,7 +173,7 @@ export function checkChange(v: OwnerView, c: Change, trusted = false, together: 
 
 /** Models sometimes write the new price under "price" instead of "number". It is clear what they mean. */
 export const tidyOwner = (out: OwnerAnswer): OwnerAnswer =>
-  out && { ...out, changes: list(out.changes).map((c) => (c && ['price', 'lowest', 'area'].includes(c.type) && c.number === undefined ? { ...c, number: c.type === 'area' ? c.price ?? undefined : c.price || c.lowest || undefined } : c)) };
+  out && { ...out, changes: list(out.changes).map((c) => (c && ['price', 'lowest', 'area'].includes(c.type) && c.number === undefined ? { ...c, number: c.type === 'area' ? c.price ?? undefined : priceOf(c.price) ?? priceOf(c.lowest) } : c)) };
 
 /** What is wrong with a whole answer, in words the model can act on. */
 export function checkOwner(v: OwnerView, out: OwnerAnswer, prompt: string): string[] {

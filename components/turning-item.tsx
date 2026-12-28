@@ -22,11 +22,12 @@ export function TurningItem({ goods, near = false, onReady }: Props) {
   useEffect(() => {
     const t = new Turntable(box.current!, canvas.current!, goods, GOODS[goods].still);
     table.current = t;
-    ready.current?.(t);
+    const tell = ready.current;
+    tell?.(t);
     return () => {
       t.destroy();
       table.current = null;
-      ready.current?.(null);
+      tell?.(null);
     };
   }, [goods]);
 

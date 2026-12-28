@@ -30,14 +30,14 @@ function describeItem(v: View, i: ItemRow) {
   const h = v.haggle[i.id] ?? { round: 0 };
   let price = `price ${naira(i.price)}`;
   // Someone who was told the old price has to hear about the new one.
-  if (i.old_price && i.price_changed_at && Date.now() - new Date(i.price_changed_at).getTime() < DAY) price += ` (it was ${naira(i.old_price)} until ${new Intl.DateTimeFormat('en-GB', { timeStyle: 'short', timeZone: 'Africa/Lagos' }).format(new Date(i.price_changed_at))})`;
+  if (typeof i.old_price === 'number' && i.price_changed_at && Date.now() - new Date(i.price_changed_at).getTime() < DAY) price += ` (it was ${naira(i.old_price)} until ${new Intl.DateTimeFormat('en-GB', { timeStyle: 'short', timeZone: 'Africa/Lagos' }).format(new Date(i.price_changed_at))})`;
   if (i.lowest >= i.price) price += ', fixed, no discount';
   else {
     price += `. If they bargain in their latest message you may go down to ${naira(canGoTo(i, h.round))} and no lower`;
     price += h.round >= LAST_ROUND ? ' (that is the last price, say so)' : ' for now (it is not your last price, so do not call it that)';
     const now = offerFor(v, i);
     if (now?.take) price += `. If their latest message is an offer for this item, ${naira(now.offer)} is good: say yes to it`;
-    if (h.said && h.said >= i.lowest && h.said < i.price) price += `. You have already offered ${naira(h.said)}; never go back up`;
+    if (h.said !== undefined && h.said >= i.lowest && h.said < i.price) price += `. You have already offered ${naira(h.said)}; never go back up`;
   }
   return `- ${codeOf(i)}: ${flat(i.name)}${i.about ? ` (${flat(i.about)})` : ''}. ${stock}. ${price}.${i.photo ? '' : ' No picture yet.'}`;
 }

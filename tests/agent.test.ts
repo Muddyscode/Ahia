@@ -453,3 +453,71 @@ test('"Shall we send payment?" with a full order sends it', async () => {
   assert.equal(sendsIt(v, short).send_payment, undefined);
   assert.match(sellsBadly(v, short)[0], /address is missing/);
 });
+
+test('the same question is not asked twice in the same words', async () => {
+  const { sellsBadly } = await import('../lib/agent/rules');
+  const v = await view('hi', 'is it blue');
+  v.talk.splice(1, 0, { who: 'agent', body: 'We have the iPhone 12. Which area are you in?', shown: [] });
+  assert.match(sellsBadly(v, { reply: 'Yes, blue. Which area are you in?' })[0], /same question again/);
+  assert.deepEqual(sellsBadly(v, { reply: 'Yes, blue.' }), []);
+});
+
+test('what is said about one item does not answer a question about another', async () => {
+  const { check } = await import('../lib/agent/rules');
+  const v = await view('are the earbuds original?');
+  v.items[0].about = 'UK used, clean';
+  v.lessons = [{ question: 'Is the charger new?', answer: 'Yes, brand new in its pack.' }];
+  assert.match(check(v, { reply: 'Yes, they are original.' })[0], /put the question in ask_owner/);
+});
+
+test('an order that is not in this chat is asked about, not sold again', async () => {
+  const { sellsBadly } = await import('../lib/agent/rules');
+  const v = await view('where is my order, I ordered since Monday');
+  assert.match(sellsBadly(v, { reply: 'We have the iPhone 12 at ₦330,000. Want it?' })[0], /none shows in this chat/);
+  assert.deepEqual(sellsBadly(v, { reply: 'Sorry, it does not show in this chat. Which phone number was it made with?' }), []);
+});
+
+test('the pay button is not sent again after another question', async () => {
+  const { tidy } = await import('../lib/agent/rules');
+  const v = await view('do you have a charger too?');
+  v.orders = [{ number: 1, status: 'waiting', total: 332000, area: 'Yaba, Surulere', lines: [{ name: 'iPhone 12', size: 'one', quantity: 1 }] }];
+  const out = { reply: 'No, only the phone.', send_payment: true, order: { items: [{ id: '12345678', option: 'one', qty: 1, unit_price: 330000 }], area: 'Yaba, Surulere', address: '3 Herbert Macaulay', phone: '08099998888' } };
+  assert.equal(tidy(v, out).send_payment, false);
+  v.talk.push({ who: 'buyer', body: 'send the payment button again', shown: [] });
+  assert.equal(tidy(v, out).send_payment, true);
+});
+
+test('the old payment stops as soon as the buyer wants something else, even before the new one is sent', async () => {
+  const s = await shop(2);
+  const { run } = await db();
+  const { answer } = await agent();
+  await run(`update stock set left_count = 1 where item_id = $1 and size = '44'`, [s.item]);
+  const [c] = await run<{ id: string }>(`insert into chats (shop_id, app, app_user) values ($1, 'try', 'other size') returning id`, [s.id]);
+  const hear = (body: string) => run(`insert into messages (chat_id, who, body) values ($1, 'buyer', $2)`, [c.id, body]);
+  await hear('43, 5 Allen Avenue, 08030001111');
+  await answer(c.id, model({ reply: '₦22,500 delivered.', send_payment: true, order: order(s) }));
+  await hear('make it 44, and somebody else will receive it');
+  await answer(c.id, model({ reply: 'Okay, size 44. What is their address?', order: { items: [{ id: s.code, option: '44', qty: 1, unit_price: 20000 }] } }));
+  assert.deepEqual((await run<{ status: string }>('select status from orders where chat_id = $1', [c.id])).map((o) => o.status), ['cancelled']);
+  assert.equal(await s.left(), 2);
+});
+
+/**
+ * Some mistakes are only in the model's wording, and no code can see them. What stops them is a line in the instructions.
+ * You may write that line better. If you do, play the chat again with `npm run live`, then change the words here.
+ */
+test('the instructions still say what past chats taught us', async () => {
+  const { buyerPrompt } = await import('../lib/agent/prompt');
+  const v = await view('2');
+  v.shop = { ...v.shop, name: 'Volt', sells: ['Phones'], voice: 'friendly', elsewhere: '' } as typeof v.shop;
+  v.areas[0].takes = 'same day if paid before 2pm, otherwise next day';
+  const prompt = buyerPrompt(v, 'today');
+  for (const [taught, why] of [
+    [/bare number .*how many/i, 'a buyer wrote "2", and it was ignored'],
+    [/so for anything paid from now: (same|next) day/, 'same day was promised after 2pm'],
+    [/never (guess|make up).*(allerg|health)|never guess about allergies/i, 'it guessed about an allergy'],
+    [/never promise a refund/i, 'it promised a refund'],
+    [/never put goods from a paid order/i, 'it charged twice for the same goods'],
+    [/one figure for everything/i, 'it split off the delivery'],
+  ] as const) assert.match(prompt, taught, why);
+});

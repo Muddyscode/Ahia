@@ -29,7 +29,7 @@ export type IconName = keyof typeof PATHS;
 
 export function Icon({ name, size }: { name: IconName; size?: number }) {
   return (
-    <svg className="ic" viewBox="0 0 24 24" aria-hidden="true" style={size ? { width: size, height: size } : undefined}>
+    <svg className="ic" viewBox="0 0 24 24" aria-hidden="true" style={size !== undefined ? { width: size, height: size } : undefined}>
       <path d={PATHS[name]} />
     </svg>
   );

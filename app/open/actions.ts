@@ -82,7 +82,7 @@ export async function saveLowest(_: Answer, d: FormData): Promise<Answer> {
   const changes: [string, number][] = [];
   for (const i of items) {
     const lowest = readMoney(text(d, `lowest-${i.id}`));
-    if (!lowest || lowest > i.price) return { error: `Check the lowest price for ${i.name}. It cannot be more than the price.` };
+    if (lowest === null || lowest === 0 || lowest > i.price) return { error: `Check the lowest price for ${i.name}. It cannot be more than the price.` };
     changes.push([i.id, lowest]);
   }
   await all(async (q) => {

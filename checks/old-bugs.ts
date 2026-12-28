@@ -1,0 +1,79 @@
+/**
+ * Every bug Ahia has had, written as the change that brings it back. `npm run prove` puts each one back in a copy of the
+ * code and expects a check to fail, so nobody can remove a guard, or the test behind it, without hearing about it.
+ *
+ * Fixed a new bug? Add it here: what went wrong, and the edit that undoes your fix.
+ * If "npm run prove" says an edit no longer fits, the code around that fix has moved. Write the edit again for the new code.
+ */
+export type OldBug = { what: string; file: string; find: string; put: string; screen?: true };
+
+const buyer = 'lib/agent/rules.ts';
+const buyerPrompt = 'lib/agent/prompt.ts';
+const answers = 'lib/agent/answer.ts';
+const owner = 'lib/owner/rules.ts';
+const ownerChat = 'lib/owner/chat.ts';
+const ownerPrompt = 'lib/owner/prompt.ts';
+
+export const OLD_BUGS: OldBug[] = [
+  /* ---------- talking to buyers ---------- */
+  { what: 'answers an English buyer in Pidgin', file: buyer, find: 'if (!pidgin && (markers(text)', put: 'if (pidgin && (markers(text)' },
+  { what: 'one Pidgin word in an English sentence turns the chat to Pidgin', file: buyer, find: '(found === 1 && words <= 4)', put: 'found === 1' },
+  { what: 'a size turns a Pidgin chat back to English', file: buyer, find: `else if (words >= 4 && !/\\d/.test(body) && `, put: 'else if (!found) pidgin = false; else if (' },
+  { what: 'guesses about an allergy', file: buyer, find: '  if (healthUnknown(v)) return healthAnswer(v);\n', put: '' },
+  { what: 'promises that food is safe for someone with a health problem', file: buyer, find: 'if (lately(v).some((m) => HEALTH.test(m)) && ', put: 'if (lately(v).every((m) => HEALTH.test(m)) && !v.lessons.length && ' },
+  { what: 'reads its own instructions aloud', file: buyer, find: '...(readsAloud(prompt, String(out?.reply ??', put: '...(readsAloud(\'\', String(out?.reply ??' },
+  { what: 'asks the same question again in the same words', file: buyer, find: 'if (questions(out.reply).some((q) => before.includes(q)))', put: 'if (questions(out.reply).some((q) => !q && before.includes(q)))' },
+  { what: 'makes up an answer about cutlery, returns or whether it is original', file: buyer, find: 'if (notTold(v) && !out.ask_owner)', put: 'if (notTold(v) && !out.ask_owner && !out.reply)' },
+  { what: '"brand new" about one thing counts as "original" for another', file: buyer, find: '/\\b(original|genuine|authentic|fake|copy)\\b/i]', put: '/\\b(original|genuine|authentic|fake|copy|used|new)\\b/i]' },
+  { what: 'says yes or no to something it has just put to the owner', file: buyer, find: 'if (out?.ask_owner && !/', put: 'if (out?.ask_owner === text && !/' },
+  { what: 'starts selling to someone whose order is not in the chat', file: buyer, find: "if (!v.orders.length && /\\b(i|we) (have", put: "if (v.orders.length && /\\b(i|we) (have" },
+  { what: 'promises same day after the last hour for it', file: buyerPrompt, find: 'flat(takesNow(a.takes))', put: 'flat(a.takes)' },
+  { what: 'does not see a bare "2" as how many', file: buyerPrompt, find: '- A bare number after you named one item is how many they want, or their size if the item has sizes in that range. Use it in every total from then on.\n', put: '' },
+  { what: 'takes a line break from a buyer for a line from the system', file: buyerPrompt, find: "s.replace(/\\s*[\\r\\n\\u2028\\u2029]+\\s*/g, ' / ')", put: 's.trim()' },
+
+  /* ---------- prices and payments ---------- */
+  { what: 'goes below an offer the buyer made', file: buyer, find: 'if (offer !== null && offer >= low && Number(h.price) < offer)', put: 'if (offer !== null && offer < low && Number(h.price) < offer)' },
+  { what: 'goes below "27k for all" of three', file: buyer, find: 'const whole = many > 1 ?', put: 'const whole = many < 1 ?' },
+  { what: 'calls a price the last one when it is not', file: buyer, find: "Number(h.price) > (byCode(v, h.id)?.lowest ?? 0))) bad.push('that is not your last", put: "Number(h.price) < (byCode(v, h.id)?.lowest ?? 0))) bad.push('that is not your last" },
+  { what: 'says the money is in before it is', file: buyer, find: 'if (!paid && out.reply.split', put: 'if (paid && out.reply.split' },
+  { what: '"We have received your payment" is not seen as a claim', file: buyer, find: '/\\b(received|confirmed|gotten', put: '/\\b(confirmed|gotten' },
+  { what: 'does not say that the money came in', file: buyer, find: "if (news?.who === 'event' && news.body.startsWith('Bachs confirmed')", put: "if (news?.who === 'owner' && news.body.startsWith('Bachs confirmed')" },
+  { what: 'asks for the same money twice', file: buyer, find: 'if (paysAgain(v, o)) return', put: 'if (paysAgain(v, o) && !v.orders.length) return' },
+  { what: 'charges again for goods already paid for, with the next order', file: buyer, find: 'if (paidFor) return', put: 'if (paidFor && !v.orders.length) return' },
+  { what: 'splits off the delivery instead of one price', file: buyer, find: 'if (!said.includes(String(total)) && !said.includes(short))', put: 'if (!said)' },
+  { what: 'sends the pay button again after another question', file: buyer, find: 'const send_payment = out.send_payment && !(sent &&', put: 'const send_payment = out.send_payment && !(sent && out.reply === \'\' &&' },
+  { what: 'asks "Shall we send payment?" and sends nothing', file: buyer, find: 'if (!out?.reply || out.send_payment || !ASKS_TO_SEND', put: 'if (!out?.reply || !out.send_payment || !ASKS_TO_SEND' },
+  { what: 'the old payment still works after a change of mind', file: answers, find: 'else if (changedOrder(v, o)) await releaseUnpaid(q, chat.id);', put: '' },
+  { what: 'says it is on its way right after payment', file: buyer, find: "if (!v.orders.some((o) => ['packed'", put: "if (v.orders.some((o) => ['packed'" },
+  { what: 'promises a refund nobody decided', file: buyer, find: 'if (!back && out.reply', put: 'if (back && out.reply' },
+  { what: 'makes up a rule that paid orders cannot be cancelled', file: buyer, find: "if (!out.refund && /\\bcancel\\b/i", put: "if (out.refund && /\\bcancel\\b/i" },
+
+  /* ---------- when something is down ---------- */
+  { what: 'a buyer waits for ever when Google is busy', file: 'lib/owner/news.ts', find: '    await tryStuck();\n', put: '' },
+  { what: 'gives up on Google after one try', file: 'lib/agent/gemini.ts', find: 'for (const wait of [0, 5])', put: 'for (const wait of [0])' },
+
+  /* ---------- the owner's chat ---------- */
+  { what: '"10% off" puts the price up', file: owner, find: 'if (down && !up && n > 0)', put: 'if (down && up && n > 0)' },
+  { what: '"sneakers 2k" adds 2,000 to the price', file: owner, find: "if (!down && !up) return 'the owner gave", put: "if (down && up) return 'the owner gave" },
+  { what: '"up by 500" is done again after the next message', file: owner, find: "else if (now.length && !m.body.includes('?')) break;", put: '' },
+  { what: 'a new delivery charge is ignored without a word', file: owner, find: 'if (/\\d{3}|\\dk\\b/i.test(', put: 'if (/\\d{9}/i.test(' },
+  { what: 'free delivery, a charge of 0, gets lost', file: owner, find: "c.type === 'area' ? c.price ?? undefined", put: "c.type === 'area' ? c.price || undefined" },
+  { what: 'a charge for Yaba changes Surulere and Ikeja too', file: owner, find: "if (area && area.area.includes(',')", put: "if (area && !area.area.includes(',')" },
+  { what: 'makes up a figure', file: owner, find: 'if (n && !known.has(n))', put: 'if (n && known.has(n) && !n)' },
+  { what: 'says something was changed when nothing was', file: owner, find: 'if (!changes.length && /\\b(done|', put: 'if (changes.length && /\\b(done|' },
+  { what: 'adds its own best seller to the report', file: ownerChat, find: 'const more = out.report ? await report(view.shops, out.report) : out.reply.trim();', put: 'const more = [out.report && await report(view.shops, out.report), out.reply.trim()].filter(Boolean).join(" ");' },
+  { what: 'says every change twice', file: ownerChat, find: 'if (more && !(changes.length && repeats(', put: 'if (more && !(!changes.length && repeats(' },
+  { what: 'does not say that a price for "this week" stays', file: ownerChat, find: "lines.push('It stays like this until you text me to change it.')", put: 'lines.push()' },
+  { what: 'makes up who asked a question', file: ownerPrompt, find: ' (who asked is not known here)', put: '' },
+  { what: 'puts caps in the kitchen shop', file: ownerPrompt, find: 'a new item goes to the shop that sells that kind of thing: caps go to a clothes shop, never to a kitchen. ', put: '' },
+
+  /* ---------- the code itself ---------- */
+  { what: 'half an edit: something is used that is not there', file: buyerPrompt, find: 'export function takesNow(', put: 'export function takesLater(' },
+  { what: 'a mistake in a script nobody checks', file: 'scripts/live-chat.mts', find: '', put: "export const wrong: number = 'text';\n" },
+  { what: 'a table changes in a file that has already run', file: 'db/003_owner.sql', find: 'alter table chats add column tries int not null default 0;', put: 'alter table chats add column tries int not null default 0, add column extra int;' },
+
+  /* ---------- screens ---------- */
+  { what: 'a dashboard screen is wider than a phone', file: 'components/dash/dash.css', find: '', put: '.dash h1 { min-width: 600px }\n', screen: true },
+  { what: 'the 2% section is back on the landing page', file: 'app/page.tsx', find: '<Questions />', put: '<section><h2>We take 2%</h2></section><Questions />', screen: true },
+  { what: 'the chat apps are part of the hero again', file: 'app/page.tsx', find: '<Hero />', put: '<section className="hero"><Channels /></section>', screen: true },
+];

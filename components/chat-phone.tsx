@@ -23,7 +23,7 @@ export function useChat(chat: Chat, on: boolean): Playback {
     let stop = false;
     const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
     const set = (change: Partial<Playback>) => setState((s) => ({ ...s, ...change }));
-    (async () => {
+    void (async () => {
       for (const [i, line] of chat.lines.entries()) {
         if (line.who === 'shop') {
           set({ typing: true });
