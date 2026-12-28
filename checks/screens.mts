@@ -35,7 +35,7 @@ const server = spawn(process.execPath, ['node_modules/next/dist/bin/next', 'star
 });
 
 const bad: string[] = [];
-const browser = await chromium.launch();
+const browser = await chromium.launch({ channel: process.env.SCREENS_BROWSER });
 const page = await (await browser.newContext({ viewport: PHONE, isMobile: true, hasTouch: true, reducedMotion: 'reduce' })).newPage();
 page.setDefaultTimeout(15_000);
 page.on('pageerror', (e) => bad.push(`${page.url()}: ${e.message}`));
