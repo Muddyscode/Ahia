@@ -2,6 +2,7 @@
  * Puts every old bug back, one at a time, in a copy of the code, and expects a check to fail.
  *   npm run prove                 all of them
  *   npm run prove -- delivery     only those with "delivery" in their name
+ *   npm run prove -- 1/3          the first third, so that three machines can share the work
  */
 import { spawn } from 'node:child_process';
 import { cpSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
@@ -11,7 +12,8 @@ import { OLD_BUGS, type OldBug } from './old-bugs';
 
 const root = process.cwd();
 const only = process.argv.slice(2).join(' ').toLowerCase();
-const bugs = OLD_BUGS.filter((b) => b.what.toLowerCase().includes(only));
+const [, part, parts] = (/^(\d+)\/(\d+)$/.exec(only) ?? []).map(Number);
+const bugs = OLD_BUGS.filter((b, i) => (parts ? i % parts === part - 1 : b.what.toLowerCase().includes(only)));
 // Tests come first: they show that the bug itself is seen, and not only that the edit left something unused.
 const CHECKS: [name: string, command: string][] = [['tests', 'npm test'], ['lint', 'npm run lint'], ['types', 'npm run types']];
 // The copies share one node_modules through a link, which only webpack follows.
@@ -21,7 +23,7 @@ const SKIP = new Set(['node_modules', '.git', '.next', '.data', 'tsconfig.tsbuil
 /** Which check fails first, or null when all of them pass. */
 async function firstToFail(dir: string, checks: typeof CHECKS): Promise<string | null> {
   for (const [name, command] of checks) {
-    const code = await new Promise((done) => spawn('sh', ['-c', command], { cwd: dir, stdio: 'ignore' }).on('exit', done));
+    const code = await new Promise((done) => spawn('sh', ['-c', command], { cwd: dir, stdio: 'ignore', env: { ...process.env, AHIA_PROVING: '1' } }).on('exit', done));
     if (code !== 0) return name;
   }
   return null;
