@@ -27,10 +27,11 @@ Copy `.env.example` to `.env`, then fill in:
 
 1. `GEMINI_API_KEY`, from [Google AI Studio](https://aistudio.google.com/apikey). Then open More, Try it in the dashboard and play the buyer.
 2. `TELEGRAM_BOT_TOKEN`: write to @BotFather in Telegram, send `/newbot`, and copy the token it gives you. Shops that chose Telegram then open this bot from their shop page. One bot serves every shop, and the link tells it which one.
+3. `BACHS_SECRET_KEY`: a key from the Bachs sandbox, with the permissions View payments and Create & charge. The Pay button then opens a Bachs test page. Without a key it only pretends. Bachs has test cards: 4000 0000 0000 0002 is declined, and any other number works.
 
 To run your shop from Telegram, open More, Text Ahia and connect your own Telegram.
 
-Restart the site after changing `.env`. Nothing needs to be online: the site asks Telegram for new messages. In test mode the Pay button in the chat only pretends.
+Restart the site after changing `.env`. Nothing needs to be online: the site asks Telegram for new messages.
 
 ## Bugs happen once
 
@@ -57,10 +58,11 @@ Table files in `db/` never change once they are pushed; put changes in a new fil
 - `lib/shop-data.ts` reads and changes shops. `recordPaidSale` takes the stock and records the order in one step.
 - `lib/agent/` is the seller: `prompt.ts` is how it talks, `rules.ts` checks every answer before it goes out, `answer.ts` runs the chat. The model writes the words; the code decides price, stock and payment.
 - `lib/owner/` is the owner's own chat, for running every shop they have by message. The model works out what they want; `rules.ts` checks it against the records and what the owner really wrote; `chat.ts` does it and writes what changed. Refunds, removals and big price cuts wait for a YES that only code can accept. `news.ts` writes reports and alerts, with no model.
+- `lib/bachs.ts` opens payment pages and asks Bachs whether they were paid. `lib/find-payments.ts` keeps asking, so a lost notice does no harm. A test key never pays for a real order, and a live key never takes money for a test.
 - `lib/payments.ts` keeps goods aside for 30 minutes and marks orders paid. Only a confirmed payment does that.
 - `lib/money.ts` holds the fee: 2% of the goods, from ₦100 to ₦5,000.
 
-Not connected yet: WhatsApp, Instagram, Bachs payments, payouts, and refunds of real money. Alerts and the end-of-day report run on a timer inside the site, so a host that sleeps between visits needs a scheduled call to `tellOwners`.
+Not connected yet: WhatsApp, Instagram, payouts, and refunds of real money. Alerts and the end-of-day report run on a timer inside the site, so a host that sleeps between visits needs a scheduled call to `tellOwners`.
 
 - `lib/turntable.ts` draws every turning 3D product with one shared renderer and falls back to a still picture.
 - `lib/chats.ts` holds the sample chats, and `components/chat-phone.tsx` plays them.

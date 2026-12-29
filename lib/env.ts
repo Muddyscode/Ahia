@@ -6,3 +6,5 @@ export const SHOPS_OPEN = TEST_MODE || Boolean(process.env.DATABASE_URL);
 export const ADMIN_PHONES = (process.env.ADMIN_PHONES ?? '').split(',').map((s) => s.trim()).filter(Boolean);
 /** Where the site lives, for links sent into chats. No slash at the end. */
 export const SITE_URL = (process.env.SITE_URL || 'http://localhost:3000').replace(/\/$/, '');
+/** Whether others can open the site. Bachs and Telegram refuse links to a laptop. */
+export const SITE_PUBLIC = /^https:\/\/(?!localhost|127\.|\[)[^/]+\.[^/]+/.test(SITE_URL);

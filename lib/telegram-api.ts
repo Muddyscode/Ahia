@@ -1,6 +1,7 @@
 import 'server-only';
+import { BACHS_ON, bachsTakes, payAt } from './bachs';
 import { run } from './db';
-import { SITE_URL, TEST_MODE } from './env';
+import { SITE_PUBLIC, SITE_URL, TEST_MODE } from './env';
 import { naira } from './money';
 
 const BASE = process.env.TELEGRAM_API ?? 'https://api.telegram.org';
@@ -52,7 +53,9 @@ export async function sendTelegram(m: { body: string; order_id: string | null; s
   const [person] = await run<{ shop_id: string }>('select shop_id from telegram_people where person = $1', [m.app_user]);
   const text = person && person.shop_id !== m.shop_id ? `${m.shop}: ${m.body}` : m.body;
   const [order] = m.order_id ? await run<{ total: number; test: boolean }>(`select goods_total + delivery as total, test from orders where id = $1 and status = 'waiting'`, [m.order_id]) : [];
-  const button = order && (order.test && TEST_MODE
+  // Telegram refuses a button that leads to a laptop, so from there it leads straight to Bachs.
+  const page = order && !SITE_PUBLIC && bachsTakes(order) ? await payAt(m.order_id!) : null;
+  const button = order && (page ? { text: `Pay ${naira(order.total)}`, url: page } : order.test && TEST_MODE && !BACHS_ON
     ? { text: `Pay ${naira(order.total)} (pretend)`, callback_data: `pay:${m.order_id}` }
     : { text: `Pay ${naira(order.total)}`, url: `${SITE_URL}/pay/${m.order_id}` });
   await telegram('sendMessage', { chat_id: m.app_user, text, ...(button && { reply_markup: { inline_keyboard: [[button]] } }) });

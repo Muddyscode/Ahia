@@ -52,7 +52,7 @@ export default async function OrderPage({ params }: { params: Promise<{ id: stri
           <section className="card">
             <div className="between"><h2>Payment</h2><StatusTag status={order.status} /></div>
             <div className="sum">{naira(orderTotal(order))}</div>
-            <p className="row"><Icon name="shield" /><b>{order.status === 'waiting' ? 'Not paid yet. We keep the goods aside for 30 minutes' : order.test ? 'Pretend payment, for testing' : 'Confirmed by Bachs'}</b></p>
+            <p className="row"><Icon name="shield" /><b>{order.status === 'waiting' ? 'Not paid yet. We keep the goods aside for 30 minutes' : order.test ? 'Test payment' : 'Confirmed by Bachs'}</b></p>
             <div className="pair"><span>Goods</span><span>{naira(order.goods_total)}</span></div>
             <div className="pair"><span>Delivery</span><span>{naira(order.delivery)}</span></div>
           </section>

@@ -29,9 +29,23 @@ const google = createSite((req, res) => {
 });
 await new Promise<void>((r) => google.listen(0, '127.0.0.1', r));
 
+/** Stands in for Bachs: one payment page, which is paid as soon as the browser has opened it. */
+let session: Record<string, unknown> = {};
+const bachs = createSite((req, res) => {
+  let raw = '';
+  req.on('data', (b) => (raw += b)).on('end', () => {
+    if (req.method === 'POST') {
+      const { reference, pricing } = JSON.parse(raw) as { reference: string; pricing: { amount: string; currency: string } };
+      session = { checkout_id: 'chk_1', checkout_url: 'https://checkout.example/chk_1', status: 'open', reference, ...pricing };
+    }
+    res.end(JSON.stringify(session));
+  });
+});
+await new Promise<void>((r) => bachs.listen(0, '127.0.0.1', r));
+
 const server = spawn(process.execPath, ['node_modules/next/dist/bin/next', 'start', '-p', String(port)], {
   stdio: ['ignore', 'ignore', 'inherit'],
-  env: { ...process.env, AHIA_TEST: '1', AHIA_TEST_DATA: mkdtempSync(path.join(tmpdir(), 'ahia-screens-')), ADMIN_PHONES: '+2348035550142', DATABASE_URL: '', TELEGRAM_BOT_TOKEN: '', GEMINI_API_KEY: 'fake', GEMINI_API: `http://127.0.0.1:${(google.address() as AddressInfo).port}` },
+  env: { ...process.env, AHIA_TEST: '1', AHIA_TEST_DATA: mkdtempSync(path.join(tmpdir(), 'ahia-screens-')), ADMIN_PHONES: '+2348035550142', DATABASE_URL: '', TELEGRAM_BOT_TOKEN: '', BACHS_SECRET_KEY: 'sk_sandbox_fake', BACHS_API: `http://127.0.0.1:${(bachs.address() as AddressInfo).port}`, GEMINI_API_KEY: 'fake', GEMINI_API: `http://127.0.0.1:${(google.address() as AddressInfo).port}` },
 });
 
 const bad: string[] = [];
@@ -137,8 +151,23 @@ try {
   await page.keyboard.press('Enter');
   await page.waitForSelector('a[href^="/pay/"]');
 
+  /* The buyer pays, and the page says so by itself. */
+  await page.route('https://checkout.example/**', (r) => {
+    session = { ...session, status: 'completed', payment_status: 'succeeded', charge: { payment_id: 'pay_1', status: 'succeeded' } };
+    return r.fulfill({ contentType: 'text/html', body: 'Paid' });
+  });
+  await page.click('a[href^="/pay/"]');
+  await page.waitForURL('**/pay/**');
+  const bill = page.url();
+  await look('/pay, before paying');
+  await page.click('button:has-text("Pay ₦22,500")');
+  await page.waitForURL('https://checkout.example/**');
+  await page.goto(bill);
+  await page.waitForSelector('text=Confirmed (test payment)');
+  await look('/pay, after paying');
+
   /* Every page without a [part], then whatever they link to. */
-  const queue = [...pages.filter((r) => !r.includes('[')), '/shop/ziva-wears'];
+  const queue = [...pages.filter((r) => !r.includes('[')), '/shop/ziva-wears', new URL(bill).pathname];
   const seen = new Set<string>();
   const covered = new Set<string>();
   for (let at = queue.shift(); at; at = queue.shift()) {
@@ -160,6 +189,7 @@ try {
   await browser.close();
   server.kill();
   google.close();
+  bachs.close();
 }
 if (bad.length) {
   console.error([...new Set(bad)].map((b) => `- ${b}`).join('\n'));

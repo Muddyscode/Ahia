@@ -1,5 +1,6 @@
 import 'server-only';
 import { answer } from './agent/answer';
+import { BACHS_ON } from './bachs';
 import { run } from './db';
 import { TEST_MODE } from './env';
 import { confirmPayment } from './payments';
@@ -30,7 +31,7 @@ export async function receive(u: Update): Promise<Later> {
     const { id, from, data } = u.callback_query;
     const order = /^pay:([0-9a-f-]{36})$/.exec(data ?? '')?.[1];
     // Pretend payments only, and only by the person the order belongs to.
-    const [mine] = TEST_MODE && order
+    const [mine] = TEST_MODE && !BACHS_ON && order
       ? await run(`select 1 from orders o join chats c on c.id = o.chat_id where o.id = $1 and o.test and c.app = 'tg' and c.app_user = $2`, [order, String(from.id)]) : [];
     const chat = mine ? await confirmPayment(order!) : null;
     return async () => {
