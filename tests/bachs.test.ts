@@ -245,3 +245,14 @@ test('a buyer on Telegram can pay without leaving the chat, and sees the order o
     [{ text: 'Card, OPay or another way', web_app: { url: `https://checkout.bachs.io/${o.page}` } }],
   ]);
 });
+
+test('someone who has just paid is not left waiting: a new payment is asked about at every look', async () => {
+  const { waysToPay, findPayments, run } = await load();
+  const o = await order();
+  await waysToPay(o.id);
+  paid(o.account);
+  await run(`update checkouts set checked_at = now()`);
+  await run(`update checkouts set checked_at = now() - interval '5 seconds' where order_id = $1`, [o.id]);
+  await findPayments({ pause: 0, ask: async () => ({ reply: 'Your payment is confirmed, thank you.' }) });
+  assert.equal(await o.status(), 'paid');
+});

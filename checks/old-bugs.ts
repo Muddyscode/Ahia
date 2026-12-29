@@ -49,6 +49,7 @@ export const OLD_BUGS: OldBug[] = [
   { what: 'calls a price the last one when it is not', file: buyer, find: "Number(h.price) > (byCode(v, h.id)?.lowest ?? 0))) bad.push('that is not your last", put: "Number(h.price) < (byCode(v, h.id)?.lowest ?? 0))) bad.push('that is not your last" },
   { what: 'says the money is in before it is', file: buyer, find: 'if (!paid && out.reply.split', put: 'if (paid && out.reply.split' },
   { what: '"We have received your payment" is not seen as a claim', file: buyer, find: '/\\b(received|confirmed|gotten', put: '/\\b(confirmed|gotten' },
+  { what: 'leaves someone who has just paid waiting for 17 seconds', file: 'lib/find-payments.ts', find: "interval '4 seconds'", put: "interval '8 seconds'" },
   { what: 'does not say that the money came in', file: buyer, find: "if (justPaid(v) && ", put: "if (!v.talk.length && " },
   { what: 'asks for the same money twice', file: buyer, find: 'if (paysAgain(v, o)) return', put: 'if (paysAgain(v, o) && !v.orders.length) return' },
   { what: 'charges again for goods already paid for, with the next order', file: buyer, find: 'if (paidFor) return', put: 'if (paidFor && !v.orders.length) return' },
