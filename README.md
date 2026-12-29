@@ -62,7 +62,7 @@ Table files in `db/` never change once they are pushed; put changes in a new fil
 - `lib/owner/` is the owner's own chat, for running every shop they have by message. The model works out what they want; `rules.ts` checks it against the records and what the owner really wrote; `chat.ts` does it and writes what changed. Refunds, removals and big price cuts wait for a YES that only code can accept. `news.ts` writes reports and alerts, with no model.
 - `lib/bachs.ts` opens payment pages and asks Bachs whether they were paid. `lib/find-payments.ts` keeps asking, so a lost notice does no harm. A test key never pays for a real order, and a live key never takes money for a test.
 - `lib/payments.ts` keeps goods aside for 30 minutes and marks orders paid. Only a confirmed payment does that.
-- `lib/money.ts` holds the fee: 2% of the goods, from ₦100 to ₦5,000.
+- `lib/money.ts` holds the fee: 2% of the goods, from ₦100 to ₦5,000. It also adds Bachs' charge to a transfer, which the buyer pays: 1.5%, at most ₦2,000. On Bachs' own page (card, OPay and the rest) the seller pays it. If Bachs changes its transfer price, change it here.
 
 Not connected yet: WhatsApp, Instagram, payouts, and refunds of real money. Alerts and the end-of-day report run on a timer inside the site, so a host that sleeps between visits needs a scheduled call to `tellOwners`.
 

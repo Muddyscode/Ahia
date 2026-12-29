@@ -56,7 +56,7 @@ export default async function OrderPage({ params }: { params: Promise<{ id: stri
             <div className="between"><h2>Payment</h2><StatusTag status={order.status} /></div>
             <div className="sum">{naira(orderTotal(order))}</div>
             <p className="row"><Icon name="shield" /><b>{order.status === 'waiting' ? 'Not paid yet. We keep the goods aside for 30 minutes' : order.by_bachs ? `Confirmed by Bachs${how ? `, ${how}` : ''}` : 'Paid'}</b></p>
-            {order.twice && <p className="card deep"><b>Paid twice.</b> Bachs cannot send the second {naira(orderTotal(order))} back by itself. Please return it to {order.buyer}.</p>}
+            {order.twice && <p className="card deep"><b>Paid twice.</b> Bachs cannot send the second {naira(order.twice_paid ?? orderTotal(order))} back by itself. Please return it to {order.buyer}.</p>}
             <div className="pair"><span>Goods</span><span>{naira(order.goods_total)}</span></div>
             <div className="pair"><span>Delivery</span><span>{naira(order.delivery)}</span></div>
           </section>

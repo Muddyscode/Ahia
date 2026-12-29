@@ -1,6 +1,7 @@
 import 'server-only';
 import { createHmac, timingSafeEqual } from 'node:crypto';
 import { run } from './db';
+import { toTransfer } from './money';
 import type { Bank, Ways } from './pay-text';
 import { settle } from './payments';
 
@@ -18,7 +19,7 @@ const RECEIPTS = process.env.RECEIPT_EMAIL || (LIVE ? '' : 'receipts@example.com
 /** What we read of Bachs' answers. The rest is ignored. */
 type Session = {
   checkout_id: string; checkout_url?: string | null; status: string; payment_status?: string | null; amount?: string; currency?: string; reference?: string | null;
-  charge?: { payment_id?: string | null; status?: string; payment_method?: string | null; amount?: string; fees?: { amount?: string } | null; merchant_bears_cost?: boolean } | null;
+  charge?: { payment_id?: string | null; status?: string; payment_method?: string | null; amount?: string; amount_paid?: string | null; currency?: string; fees?: { amount?: string } | null; merchant_bears_cost?: boolean } | null;
 };
 type Confirmed = { next_step?: { bank_account?: Partial<Bank> | null } | null };
 
@@ -66,9 +67,14 @@ async function note(orderId: string, way: Way, minutes: number) {
   await run('insert into checkouts (order_id, way, minutes) values ($1, $2, $3) on conflict do nothing', [orderId, way, minutes]);
   return (await run<Row>('select minutes, outside_id, url, bank from checkouts where order_id = $1 and way = $2', [orderId, way]))[0];
 }
+/**
+ * The buyer pays Bachs' charge on a transfer in the chat, and the seller pays it on Bachs' page: cards, OPay and the rest.
+ * We add it to the transfer ourselves, because the chat has to name the exact amount and Bachs' own sum can end in kobo. So
+ * Bachs must never add one. `customer_bears_fee` is always sent, or a setting of the Bachs account could decide otherwise.
+ */
 const session = (orderId: string, way: Way, o: { total: number; number: number }, minutes: number, more: object) =>
   bachs('checkout-sessions', {
-    pricing: { currency: 'NGN', amount: o.total.toFixed(2) }, reference: referenceOf(orderId, way),
+    pricing: { currency: 'NGN', amount: (way === 'transfer' ? toTransfer(o.total) : o.total).toFixed(2) }, customer_bears_fee: false, reference: referenceOf(orderId, way),
     metadata: { order_id: orderId, order_number: String(o.number) }, expires_in_minutes: minutes, ...(RECEIPTS && { customer: { email: RECEIPTS } }), ...more,
   }, `order_${orderId}_${way}`);
 
@@ -83,7 +89,7 @@ async function accountFor(orderId: string, o: { total: number; number: number; m
   const { next_step } = await bachs<Confirmed>(`checkout-sessions/${encodeURIComponent(made.checkout_id)}/confirm`, { payment_method: 'NGN_BANK_TRANSFER', currency: 'NGN' }, `order_${orderId}_account`);
   const { bank_name, account_number, account_name } = next_step?.bank_account ?? {};
   if (!bank_name || !account_name || !/^\d{10}$/.test(account_number ?? '')) throw new Error('Bachs sent no bank account');
-  const bank = { bank_name, account_number: account_number!, account_name };
+  const bank = { bank_name, account_number: account_number!, account_name, amount: toTransfer(o.total) };
   await run(`update checkouts set bank = $2 where order_id = $1 and way = 'transfer'`, [orderId, JSON.stringify(bank)]);
   return bank;
 }
@@ -124,13 +130,19 @@ export const isSettled = (s: Session, reference: string, total: number) =>
   s.status === 'completed' && s.payment_status === 'succeeded' && DONE.includes(s.charge?.status ?? '')
   && s.reference === reference && s.currency === 'NGN' && Number(s.amount) >= total;
 
-/** What Bachs really kept, in naira. Its part differs from one way to pay to the next, and is given in the money the buyer used. */
+/** What Bachs kept from the seller's price, in naira: nothing, when what the buyer paid on top covers it. Its part is given in the money the buyer used. */
 export function chargeOf(s: Session, total: number): number | null {
   const c = s.charge;
   if (c?.merchant_bears_cost === false) return 0;
   const share = Number(c?.fees?.amount) / Number(c?.amount);
-  return share >= 0 && share < 1 ? Math.round(share * total) : null;
+  const asked = Number(s.amount) || total;
+  return share >= 0 && share < 1 ? Math.max(0, Math.round(share * asked - (asked - total))) : null;
 }
+/** What left the buyer's pocket, in naira. That is what goes back when they pay twice. */
+const paidIn = (s: Session, total: number) => {
+  const paid = Math.round(Number((s.charge?.currency === 'NGN' && s.charge.amount_paid) || s.amount));
+  return paid >= total ? paid : total;
+};
 
 export type Came = { chat: string | null; twice?: { number: number; total: number; back: boolean } };
 /**
@@ -148,7 +160,8 @@ export async function askBachs(checkoutId: string): Promise<Came | null> {
     return null;
   }
   const paymentId = s.charge?.payment_id ?? null;
-  const came = await settle(c.order_id, { checkoutId, paymentId, method: s.charge?.payment_method ?? null, charge: chargeOf(s, c.total) });
+  const paid = paidIn(s, c.total);
+  const came = await settle(c.order_id, { checkoutId, paymentId, method: s.charge?.payment_method ?? null, charge: chargeOf(s, c.total), paid });
   if (!came?.twice) return came && { chat: came.chat };
   // The account and the page were both paid. The second one goes back by itself; OPay does not allow that, so then the owner is told.
   let refund: string | null = null;
@@ -158,7 +171,7 @@ export async function askBachs(checkoutId: string): Promise<Came | null> {
     console.error(e instanceof Error ? e.message : e);
   }
   if (refund) await run('update checkouts set refund_id = $2 where outside_id = $1', [checkoutId, refund]);
-  return { chat: came.chat, twice: { number: c.number, total: c.total, back: Boolean(refund) } };
+  return { chat: came.chat, twice: { number: c.number, total: paid, back: Boolean(refund) } };
 }
 
 /** Whether a notice really comes from Bachs. `raw` has to be the exact text that was sent. */

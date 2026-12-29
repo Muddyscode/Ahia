@@ -50,7 +50,7 @@ export async function alerts(ownerId: string) {
     const from = many ? `${d.shop.name}: ` : '';
     for (const l of d.lessons) if (!l.answer) found.push([`question:${l.id}`, `${from}a buyer is waiting for an answer. “${l.question}” What should I tell them?`]);
     for (const o of d.orders) if (o.status === 'refund_asked') found.push([`refund:${o.id}:${o.refund_reason}`, `${from}order ${o.number} needs a refund decision: ${naira(o.goods_total + o.delivery)} for ${o.buyer}.${o.refund_reason ? ` “${o.refund_reason}”` : ''} Should I send it back?`]);
-    for (const o of d.orders) if (o.twice) found.push([`twice:${o.id}`, `${from}${o.buyer} paid twice for order ${o.number}, and Bachs cannot send the second ${naira(o.goods_total + o.delivery)} back by itself. Please return it to them.`]);
+    for (const o of d.orders) if (o.twice) found.push([`twice:${o.id}`, `${from}${o.buyer} paid twice for order ${o.number}, and Bachs cannot send the second ${naira(o.twice_paid ?? o.goods_total + o.delivery)} back by itself. Please return it to them.`]);
     const stuck = await run<{ id: string; buyer: string; last: string; body: string }>(
       `select c.id, c.buyer, m.id::text as last, m.body from chats c join lateral (select id, body from messages where chat_id = c.id and who = 'buyer' order by id desc limit 1) m on true
        where c.shop_id = $1 and c.stuck and c.tries >= $2 and not c.taken_over and c.app <> 'try'`, [d.shop.id, MOST_TRIES]);

@@ -565,6 +565,8 @@ test('what stands under the message is not said again, and a wrong total or a pi
   assert.match(check(v, say('Total is 335,000.'))[0], /you say ₦335,000, but this order comes to ₦332,000/);
   assert.deepEqual(check(v, say('₦330,000 for the phone, and I will send it to 08099998888.')), []);
   assert.match(check(v, say('₦330,000 total, delivered to Yaba.'))[0], /you say ₦330,000/);
+  assert.deepEqual(check(v, say('That is ₦334,000 in all, with the payment charge.')), [], 'the price and the charge of a transfer');
+  assert.equal(saysOnce(v, say('Great choice! Transfer ₦334,000.')).reply, 'Great choice!');
   const three = { ...say('All set.'), order: { ...order, items: [{ ...order.items[0], qty: 3 }] } };
   v.items[0].sizes[0].left = 5;
   const { tidy } = await import('../lib/agent/rules');

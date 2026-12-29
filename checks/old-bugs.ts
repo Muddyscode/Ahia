@@ -15,6 +15,12 @@ const ownerChat = 'lib/owner/chat.ts';
 const ownerPrompt = 'lib/owner/prompt.ts';
 
 export const OLD_BUGS: OldBug[] = [
+  /* ---------- the buyer pays Bachs' charge on transfers, 29 December 2026 ---------- */
+  { what: 'charges the buyer on card and OPay', file: 'lib/bachs.ts', find: 'customer_bears_fee: false', put: "customer_bears_fee: way === 'page'" },
+  { what: 'charges a buyer twice for a transfer', file: 'lib/bachs.ts', find: 'customer_bears_fee: false', put: 'customer_bears_fee: true' },
+  { what: 'tells the buyer to transfer less than the account takes', file: 'lib/pay-text.ts', find: 'const due = bank?.amount ?? o.total;', put: 'const due = o.total;' },
+  { what: 'leaves the seller short after a transfer', file: 'lib/money.ts', find: 'Math.ceil(price / (1 - CHARGE.share))', put: 'Math.round(price * (1 + CHARGE.share))' },
+  { what: 'sends back less than the buyer paid the second time', file: 'lib/bachs.ts', find: 'total: paid, back', put: 'total: c.total, back' },
   /* ---------- found on the real Bachs sandbox with the real model, 29 December 2026 ---------- */
   { what: 'takes the house number for how many they want', file: buyer, find: '(l.qty > 1 && !wantsSeveral(v, o)', put: '(l.qty > 99 && !wantsSeveral(v, o)' },
   { what: 'asks for the money again when they change the size after paying', file: buyer, find: 'const change_size = out.send_payment ? swapped(v, order) : undefined;', put: 'const change_size = out.send_payment ? undefined : swapped(v, order);' },

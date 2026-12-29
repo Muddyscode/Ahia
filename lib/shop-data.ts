@@ -2,7 +2,7 @@ import 'server-only';
 import type { AppKey } from '@/components/icons';
 import { all, run, type Run } from './db';
 import { TEST_MODE } from './env';
-import { ahiaFee, paymentCharge } from './money';
+import { ahiaFee } from './money';
 import { before, COUNTED, type OrderStatus } from './orders';
 import type { Colour } from './shops';
 
@@ -18,7 +18,7 @@ export type ItemRow = { id: string; name: string; about: string; price: number; 
 export type OrderRow = {
   id: string; number: number; buyer: string; phone: string; area: string; address: string; courier: string; gift: boolean;
   goods_total: number; delivery: number; ahia_fee: number; payment_charge: number; status: OrderStatus; refund_reason: string; note: string;
-  chat_id: string | null; test: boolean; paid_at: Date | null; app: AppKey | null; by_bachs: boolean; method: string | null; twice: boolean;
+  chat_id: string | null; test: boolean; paid_at: Date | null; app: AppKey | null; by_bachs: boolean; method: string | null; twice: boolean; twice_paid: number | null;
   lines: { name: string; size: string; quantity: number; price: number; item_id: string; photo: string | null }[];
 };
 export type Area = { id: string; area: string; courier: string; charge: number; takes: string };
@@ -55,6 +55,7 @@ export const ordersOf = (shopId: string, orderId?: string) =>
        exists (select 1 from checkouts p where p.order_id = o.id and p.paid_at is not null) as by_bachs,
        (select p.method from checkouts p where p.order_id = o.id and p.paid_at is not null and not p.twice) as method,
        exists (select 1 from checkouts p where p.order_id = o.id and p.twice and p.refund_id is null) as twice,
+       (select sum(p.amount)::int from checkouts p where p.order_id = o.id and p.twice and p.refund_id is null) as twice_paid,
        (select json_agg(json_build_object('name', l.name, 'size', l.size, 'quantity', l.quantity, 'price', l.price, 'item_id', l.item_id,
           'photo', (select ${PHOTO} from items i where i.id = l.item_id))) from order_lines l where l.order_id = o.id) as lines
      from orders o left join chats c on c.id = o.chat_id
@@ -162,9 +163,9 @@ export function recordPaidSale(shopId: string, sale: Sale, talk: ['buyer' | 'age
     const goods = sale.price * sale.quantity;
     const delivery = sale.area?.charge ?? 0;
     const [order] = await q<{ id: string }>(
-      `insert into orders (number, shop_id, chat_id, buyer, phone, area, address, courier, gift, goods_total, delivery, ahia_fee, payment_charge, status, test, paid_at)
-       values ((select coalesce(max(number), 1000) + 1 from orders where shop_id = $1), $1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, 'paid', $13, now()) returning id`,
-      [shopId, chat.id, sale.buyer, sale.phone, sale.area?.area ?? 'Pickup', sale.address, sale.area?.courier ?? '', sale.gift, goods, delivery, ahiaFee(goods), paymentCharge(goods + delivery), sale.test],
+      `insert into orders (number, shop_id, chat_id, buyer, phone, area, address, courier, gift, goods_total, delivery, ahia_fee, status, test, paid_at)
+       values ((select coalesce(max(number), 1000) + 1 from orders where shop_id = $1), $1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, 'paid', $12, now()) returning id`,
+      [shopId, chat.id, sale.buyer, sale.phone, sale.area?.area ?? 'Pickup', sale.address, sale.area?.courier ?? '', sale.gift, goods, delivery, ahiaFee(goods), sale.test],
     );
     await q('insert into order_lines (order_id, item_id, size, name, quantity, price) values ($1, $2, $3, $4, $5, $6)',
       [order.id, sale.itemId, sale.size, item.name, sale.quantity, sale.price]);

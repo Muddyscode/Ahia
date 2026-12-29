@@ -1,4 +1,4 @@
-import { naira } from '@/lib/money';
+import { naira, toTransfer } from '@/lib/money';
 import type { Area, ItemRow, ShopRow } from '@/lib/shop-data';
 import { COUNTED, type OrderStatus } from '@/lib/orders';
 
@@ -122,7 +122,7 @@ export function saysOnce(v: View, out: Answered): Answered {
   if (!out?.reply || !out.send_payment || !out.order) return out;
   const total = totalOf(v, out.order);
   const sizes = list(out.order.items).map((l) => l.option || 'one').filter((s) => s !== 'one');
-  const rest = sentences(out.reply).filter((x) => !pricesIn(x).includes(total) && !sizes.some((s) => names(x, s)) && !/\b(all set|e don set)\b/i.test(x)).join('').trim();
+  const rest = sentences(out.reply).filter((x) => !pricesIn(x).some((p) => p === total || p === toTransfer(total)) && !sizes.some((s) => names(x, s)) && !/\b(all set|e don set)\b/i.test(x)).join('').trim();
   return { ...out, reply: rest || (inPidgin(v.talk) ? 'E don set.' : 'All set.') };
 }
 
@@ -245,8 +245,9 @@ const justPaid = (v: View) => v.talk.at(-1)?.who === 'event' && v.talk.at(-1)!.b
 function wrongPrice(v: View, o: Draft, reply: string) {
   const total = totalOf(v, o);
   const plain = reply.replace(/(?:\+?234|0)[\d\s]{9,13}/g, '');
-  const parts = [total, ...v.areas.map((a) => a.charge), ...list(o.items).flatMap((l) => [l.unit_price, l.unit_price * l.qty, byCode(v, l.id)?.price ?? 0])];
-  const totals = sentences(plain).filter((x) => /\b(total|in all|everything|altogether|deliver\w*)\b/i.test(x) && pricesIn(x).length > 0 && !pricesIn(x).includes(total)).flatMap(pricesIn);
+  // With the payment charge it is another right figure: the one under the message.
+  const parts = [total, toTransfer(total), ...v.areas.map((a) => a.charge), ...list(o.items).flatMap((l) => [l.unit_price, l.unit_price * l.qty, byCode(v, l.id)?.price ?? 0])];
+  const totals = sentences(plain).filter((x) => /\b(total|in all|everything|altogether|deliver\w*)\b/i.test(x) && pricesIn(x).length > 0 && !pricesIn(x).some((p) => p === total || p === toTransfer(total))).flatMap(pricesIn);
   return totals.find((n) => !v.areas.some((a) => a.charge === n)) ?? pricesIn(plain).find((n) => !parts.includes(n));
 }
 /** The order under the message has the right total. If the model gets it wrong twice, leaving its sentence out beats leaving the buyer waiting. */

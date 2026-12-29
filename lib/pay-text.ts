@@ -1,7 +1,8 @@
 import { naira } from './money';
 
-export type Bank = { bank_name: string; account_number: string; account_name: string };
-/** `bank` is an account for this order alone. `url` leads to card, OPay and the other ways to pay. */
+/** `amount` is what the account takes: the price and the payment charge. Accounts made before buyers paid the charge have none. */
+export type Bank = { bank_name: string; account_number: string; account_name: string; amount?: number };
+/** `bank` is an account for this order alone. `url` leads to card, OPay and the other ways to pay, at the plain price. */
 export type Ways = { bank: Bank | null; url: string | null };
 export type ToPay = { total: number; area: string; address: string; phone: string; until: string; lines: { name: string; size: string; quantity: number }[] };
 
@@ -9,7 +10,9 @@ export type ToPay = { total: number; area: string; address: string; phone: strin
 export function payText(o: ToPay, bank: Bank | null) {
   const goods = o.lines.map((l) => `${l.quantity > 1 ? `${l.quantity} x ` : ''}${l.name}${l.size === 'one' ? '' : `, size ${l.size}`}`).join('\n');
   const where = o.area === 'Pickup' ? 'You pick it up.' : `To ${[o.address || o.area, o.phone].filter(Boolean).join(', ')}.`;
-  const pay = bank ? `Transfer ${naira(o.total)} to\n${bank.bank_name}\n${bank.account_number}\n${bank.account_name}\n\nThis account is only for this order, until ${o.until}.` : `${naira(o.total)} in all.`;
+  const due = bank?.amount ?? o.total;
+  const why = due > o.total ? `That is ${naira(o.total)} and a ${naira(due - o.total)} payment charge. ` : '';
+  const pay = bank ? `Transfer ${naira(due)} to\n${bank.bank_name}\n${bank.account_number}\n${bank.account_name}\n\n${why}This account is only for this order, until ${o.until}.` : `${naira(o.total)} in all.`;
   return `${goods}\n${where}\n\n${pay} Something to change? Just say so.`;
 }
 export const otherWays = (bank: Bank | null, total: number) => (bank ? 'Card, OPay or another way' : `Pay ${naira(total)}`);
