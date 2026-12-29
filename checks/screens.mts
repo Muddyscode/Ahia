@@ -168,7 +168,10 @@ try {
   });
   const beside = page.context().waitForEvent('page');
   await page.click('a:has-text("Card, OPay or another way")');
-  await (await beside).close();
+  // Closed too soon, the page never loads and nothing is paid.
+  const other = await beside;
+  await other.waitForSelector('text=Paid');
+  await other.close();
   await page.waitForSelector('text=Bachs confirmed ₦22,500');
   await page.waitForSelector('.to-pay', { state: 'detached' });
 

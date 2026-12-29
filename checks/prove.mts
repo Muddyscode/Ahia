@@ -21,9 +21,9 @@ const SCREENS: typeof CHECKS = [['screens', 'npx next build --webpack && npm run
 const SKIP = new Set(['node_modules', '.git', '.next', '.data', 'tsconfig.tsbuildinfo']);
 
 /** Which check fails first, or null when all of them pass. */
-async function firstToFail(dir: string, checks: typeof CHECKS): Promise<string | null> {
+async function firstToFail(dir: string, checks: typeof CHECKS, stdio: 'ignore' | 'inherit' = 'ignore'): Promise<string | null> {
   for (const [name, command] of checks) {
-    const code = await new Promise((done) => spawn('sh', ['-c', command], { cwd: dir, stdio: 'ignore', env: { ...process.env, AHIA_PROVING: '1' } }).on('exit', done));
+    const code = await new Promise((done) => spawn('sh', ['-c', command], { cwd: dir, stdio, env: { ...process.env, AHIA_PROVING: '1' } }).on('exit', done));
     if (code !== 0) return name;
   }
   return null;
@@ -57,7 +57,7 @@ async function prove(dir: string, bug: OldBug) {
 
 // With nothing put back, every check has to pass. Otherwise a failure proves nothing.
 const clean = copy();
-const broken = await firstToFail(clean, CHECKS) ?? (bugs.some((b) => b.screen) ? await firstToFail(clean, SCREENS) : null);
+const broken = await firstToFail(clean, CHECKS, 'inherit') ?? (bugs.some((b) => b.screen) ? await firstToFail(clean, SCREENS, 'inherit') : null);
 rmSync(clean, { recursive: true, force: true });
 if (broken) {
   console.error(`The code already fails (${broken}) with no old bug in it. Fix that first.`);
