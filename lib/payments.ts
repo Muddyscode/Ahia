@@ -1,6 +1,6 @@
 import 'server-only';
 import { all, type Run } from './db';
-import { ahiaFee, naira, paymentCharge } from './money';
+import { ahiaFee, naira } from './money';
 import type { OrderStatus } from './orders';
 
 export const HOLD_MINUTES = 30;
@@ -29,9 +29,9 @@ export async function openOrder(q: Run, o: NewOrder) {
   if (!shop || shop.closed) throw new SoldOut();
   const goods = o.lines.reduce((t, l) => t + l.price * l.quantity, 0);
   const [order] = await q<{ id: string }>(
-    `insert into orders (number, shop_id, chat_id, buyer, phone, area, address, courier, gift, note, goods_total, delivery, ahia_fee, payment_charge, status, test, hold_until)
-     values ((select coalesce(max(number), 1000) + 1 from orders where shop_id = $1), $1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, 'waiting', $14, now() + make_interval(mins => $15)) returning id`,
-    [o.shopId, o.chatId, o.buyer, o.phone, o.area, o.address, o.courier, o.gift, o.note, goods, o.delivery, ahiaFee(goods), paymentCharge(goods + o.delivery), o.test, HOLD_MINUTES]);
+    `insert into orders (number, shop_id, chat_id, buyer, phone, area, address, courier, gift, note, goods_total, delivery, ahia_fee, status, test, hold_until)
+     values ((select coalesce(max(number), 1000) + 1 from orders where shop_id = $1), $1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, 'waiting', $13, now() + make_interval(mins => $14)) returning id`,
+    [o.shopId, o.chatId, o.buyer, o.phone, o.area, o.address, o.courier, o.gift, o.note, goods, o.delivery, ahiaFee(goods), o.test, HOLD_MINUTES]);
   for (const l of o.lines) {
     const item = await take(q, o.shopId, l);
     if (l.price < item.lowest) throw new Error('Below the lowest price');
@@ -40,8 +40,8 @@ export async function openOrder(q: Run, o: NewOrder) {
   return order.id;
 }
 
-/** What Bachs told us about the money: which of our notes it belongs to, how it was paid and what Bachs kept. */
-export type Money = { checkoutId: string; paymentId: string | null; method: string | null; charge: number | null };
+/** What Bachs told us about the money: which of our notes it belongs to, how it was paid, what Bachs kept from the price, and what the buyer paid in all. */
+export type Money = { checkoutId: string; paymentId: string | null; method: string | null; charge: number | null; paid: number };
 
 /**
  * The money is in. Only an answer from Bachs, or the button that stands in for it, may call this. Safe to call twice.
@@ -54,7 +54,7 @@ export function settle(orderId: string, money?: Money): Promise<{ chat: string |
     let o = await get(orderId);
     if (!o) return null;
     // Kept in the same breath as the order, so that the same money never counts twice.
-    if (money && !(await q('update checkouts set paid_at = now(), payment_id = $2, method = $3 where outside_id = $1 and paid_at is null returning 1', [money.checkoutId, money.paymentId, money.method])).length) return null;
+    if (money && !(await q('update checkouts set paid_at = now(), payment_id = $2, method = $3, amount = $4 where outside_id = $1 and paid_at is null returning 1', [money.checkoutId, money.paymentId, money.method, money.paid])).length) return null;
     if (o.status === 'cancelled' && o.chat_id) {
       // They changed the size and then paid the account they got first. The money is for what they want now.
       const [now] = await q<{ id: string }>(`select id from orders where chat_id = $1 and status = 'waiting' and goods_total + delivery = $2 order by created_at desc limit 1`, [o.chat_id, o.total]);

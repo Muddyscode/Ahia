@@ -3,7 +3,7 @@ import { mkdtempSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
-import { ahiaFee, paymentCharge, readMoney } from '../lib/money';
+import { ahiaFee, readMoney, toTransfer } from '../lib/money';
 import { readPhone } from '../lib/phone';
 
 process.env.AHIA_TEST = '1';
@@ -11,7 +11,13 @@ process.env.AHIA_TEST_DATA = mkdtempSync(path.join(tmpdir(), 'ahia-'));
 
 test('the fee is 2%, at least ₦100 and at most ₦5,000', () => {
   assert.deepEqual([3_000, 20_000, 400_000].map(ahiaFee), [100, 400, 5_000]);
-  assert.equal(paymentCharge(500_000), 2_000);
+});
+test('a transfer covers the price and Bachs\' part of it, in whole naira and with at most one to spare', () => {
+  assert.deepEqual([22_500, 131_333, 500_000].map(toTransfer), [22_843, 133_333, 502_000]);
+  for (let price = 100; price < 300_000; price += 37) {
+    const left = toTransfer(price) - Math.min(2_000, toTransfer(price) * 0.015) - price;
+    assert.ok(left >= -1e-6 && left < 1, `${price} leaves ${left}`);
+  }
 });
 test('prices and phone numbers are read the way people type them', () => {
   assert.deepEqual(['20,000', '₦20000', '18.5k', '20k', '', 'free', '-5', '1.5'].map(readMoney), [20000, 20000, 18500, 20000, null, null, null, null]);
@@ -35,7 +41,7 @@ test('two buyers cannot both get the last one', async () => {
   const got = await Promise.all([recordPaidSale(shop, sale, []), recordPaidSale(shop, { ...sale, appUser: 'c' }, [])]);
   assert.equal(got.filter(Boolean).length, 1);
   const [order] = await ordersOf(shop);
-  assert.deepEqual([order.goods_total, order.delivery, order.ahia_fee, order.payment_charge], [19000, 2500, 380, 323]);
+  assert.deepEqual([order.goods_total, order.delivery, order.ahia_fee, order.payment_charge], [19000, 2500, 380, 0]);
   assert.equal(leftOf((await itemsOf(shop))[0]), 0);
 });
 test('a sale below the lowest price changes nothing', async () => {

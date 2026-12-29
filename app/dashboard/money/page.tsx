@@ -20,7 +20,7 @@ export default async function MoneyPage() {
           <div style={{ marginTop: 18 }}>
             <div className="pair"><span>Sold today</span><span>{naira(s.sold)}</span></div>
             <div className="pair"><span>Ahia, 2% of the goods</span><span>{naira(s.fee)}</span></div>
-            <div className="pair"><span>Payment charge</span><span>{naira(s.charge)}</span></div>
+            <div className="pair"><span>Payment charge</span><span>{s.charge > 0 ? naira(s.charge) : 'Buyers pay it'}</span></div>
             {courier > 0 && <div className="pair"><span>To your couriers</span><span>{naira(courier)}</span></div>}
             <div className="pair total"><span>Yours</span><span>{naira(yoursOf(shop, s))}</span></div>
           </div>

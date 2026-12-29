@@ -16,7 +16,7 @@ export default async function Overview() {
       <Facts facts={[
         ['Sold today', naira(m.sold), `${m.orders} ${m.orders === 1 ? 'order' : 'orders'}`],
         ['Our share', naira(m.fee), 'after limits'],
-        ['Payment charge', naira(m.charge), 'goes to Bachs'],
+        ['Payment charge', naira(m.charge), 'not covered by buyers'],
         ['Shops selling', String(m.selling), `of ${shops.length} open`],
       ]} />
       <div className="cols">

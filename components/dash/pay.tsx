@@ -10,9 +10,9 @@ export function Pay({ id, order, ways }: { id: string; order: ToPay; ways: Ways 
   const number = ways?.bank?.account_number;
   return (
     <div className="to-pay">
-      <p>{payText(order, ways?.bank ?? null)}</p>
+      <p>{payText(order, ways)}</p>
       {number && <button type="button" className="btn small" onClick={() => void navigator.clipboard.writeText(number).then(() => setCopied(true), () => undefined)}>{copied ? 'Copied' : 'Copy the account number'}</button>}
-      {ways?.url && <a className="btn small soft" href={ways.url} target="_blank" rel="noopener">{otherWays(ways.bank, order.total)}</a>}
+      {ways?.url && <a className="btn small soft" href={ways.url} target="_blank" rel="noopener">{otherWays(ways, order.total)}</a>}
       {!ways && <Form action={payPractice}><input type="hidden" name="id" value={id} /><button className="btn small">{otherWays(null, order.total)}</button></Form>}
     </div>
   );

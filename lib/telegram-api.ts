@@ -58,8 +58,8 @@ export async function sendTelegram(m: { body: string; order_id: string | null; s
   const buttons = [
     ...(ways?.bank ? [{ text: 'Copy the account number', copy_text: { text: ways.bank.account_number } }] : []),
     // Opens on top of the chat, so closing it brings the buyer back to where they were.
-    ...(ways?.url ? [{ text: otherWays(ways.bank, order.total), web_app: { url: ways.url } }] : []),
+    ...(ways?.url ? [{ text: otherWays(ways, order.total), web_app: { url: ways.url } }] : []),
     ...(ways ? [] : [{ text: otherWays(null, order.total), callback_data: `pay:${id}` }]),
   ];
-  await telegram('sendMessage', { chat_id: m.app_user, text: `${text}\n\n${payText(order, ways?.bank ?? null)}`, reply_markup: { inline_keyboard: buttons.map((b) => [b]) } });
+  await telegram('sendMessage', { chat_id: m.app_user, text: `${text}\n\n${payText(order, ways)}`, reply_markup: { inline_keyboard: buttons.map((b) => [b]) } });
 }
