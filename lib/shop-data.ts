@@ -18,7 +18,7 @@ export type ItemRow = { id: string; name: string; about: string; price: number; 
 export type OrderRow = {
   id: string; number: number; buyer: string; phone: string; area: string; address: string; courier: string; gift: boolean;
   goods_total: number; delivery: number; ahia_fee: number; payment_charge: number; status: OrderStatus; refund_reason: string; note: string;
-  chat_id: string | null; test: boolean; paid_at: Date | null; app: AppKey | null;
+  chat_id: string | null; test: boolean; paid_at: Date | null; app: AppKey | null; by_bachs: boolean; method: string | null; twice: boolean;
   lines: { name: string; size: string; quantity: number; price: number; item_id: string; photo: string | null }[];
 };
 export type Area = { id: string; area: string; courier: string; charge: number; takes: string };
@@ -52,6 +52,9 @@ export const leftOf = (i: ItemRow) => i.sizes.reduce((t, s) => t + s.left, 0);
 export const ordersOf = (shopId: string, orderId?: string) =>
   run<OrderRow>(
     `select o.*, nullif(c.app, 'try') as app,
+       exists (select 1 from checkouts p where p.order_id = o.id and p.paid_at is not null) as by_bachs,
+       (select p.method from checkouts p where p.order_id = o.id and p.paid_at is not null and not p.twice) as method,
+       exists (select 1 from checkouts p where p.order_id = o.id and p.twice and p.refund_id is null) as twice,
        (select json_agg(json_build_object('name', l.name, 'size', l.size, 'quantity', l.quantity, 'price', l.price, 'item_id', l.item_id,
           'photo', (select ${PHOTO} from items i where i.id = l.item_id))) from order_lines l where l.order_id = o.id) as lines
      from orders o left join chats c on c.id = o.chat_id

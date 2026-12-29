@@ -1,7 +1,6 @@
 import { Icon } from '@/components/icons';
 import { DashPage } from '@/components/dash/page';
 import { Switch } from '@/components/dash/parts';
-import { TEST_MODE } from '@/lib/env';
 import { naira } from '@/lib/money';
 import { myShop } from '@/lib/my-shop';
 import { today, yoursOf } from '@/lib/shop-data';
@@ -18,7 +17,6 @@ export default async function MoneyPage() {
         <section className="card c5">
           <h2>{held ? 'Yours when the goods arrive' : 'Yours today'}</h2>
           <div className="sum">{naira(yoursOf(shop, s))}</div>
-          {TEST_MODE && <p className="muted">From pretend sales. No real money moves.</p>}
           <div style={{ marginTop: 18 }}>
             <div className="pair"><span>Sold today</span><span>{naira(s.sold)}</span></div>
             <div className="pair"><span>Ahia, 2% of the goods</span><span>{naira(s.fee)}</span></div>

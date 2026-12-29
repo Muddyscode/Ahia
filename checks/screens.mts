@@ -29,16 +29,18 @@ const google = createSite((req, res) => {
 });
 await new Promise<void>((r) => google.listen(0, '127.0.0.1', r));
 
-/** Stands in for Bachs: one payment page, which is paid as soon as the browser has opened it. */
-let session: Record<string, unknown> = {};
+/** Stands in for Bachs: an account to transfer to and a page, which is paid as soon as the browser has opened it. */
+const sessions = new Map<string, Record<string, unknown>>();
 const bachs = createSite((req, res) => {
   let raw = '';
   req.on('data', (b) => (raw += b)).on('end', () => {
-    if (req.method === 'POST') {
-      const { reference, pricing } = JSON.parse(raw) as { reference: string; pricing: { amount: string; currency: string } };
-      session = { checkout_id: 'chk_1', checkout_url: 'https://checkout.example/chk_1', status: 'open', reference, ...pricing };
-    }
-    res.end(JSON.stringify(session));
+    const id = req.url!.split('/')[3] ?? '';
+    if (req.url!.endsWith('/confirm')) return res.end(JSON.stringify({ next_step: { bank_account: { bank_name: 'Test Bank', account_number: '3822402160', account_name: 'Ahia' } } }));
+    if (req.method === 'GET') return res.end(JSON.stringify(sessions.get(id) ?? { payment_methods: [{ id: 'NGN_CARD' }] }));
+    const { reference, pricing } = JSON.parse(raw) as { reference: string; pricing: { amount: string; currency: string } };
+    const made = { checkout_id: `chk_${sessions.size}`, checkout_url: `https://checkout.example/chk_${sessions.size}`, status: 'open', reference, ...pricing };
+    sessions.set(made.checkout_id, made);
+    res.end(JSON.stringify(made));
   });
 });
 await new Promise<void>((r) => bachs.listen(0, '127.0.0.1', r));
@@ -69,7 +71,13 @@ const sticksOut = (p: Page) => p.evaluate(() => {
   }
   return out.slice(0, 3);
 });
-const look = async (name: string) => { for (const what of await sticksOut(page)) bad.push(`${name} does not fit a phone ${PHONE.width} wide: ${what}`); };
+/** It has to feel like the real thing, so no page may talk about tests or pretending. */
+const NOT_REAL = /\b(tests?|testing|pretend\w*|sandbox|no (real )?money moves)\b/i;
+const look = async (name: string) => {
+  const found = NOT_REAL.exec((await page.innerText('body')).replaceAll('Test Bank', ''))?.[0];
+  if (found) bad.push(`${name} says “${found}”. Buyers and sellers should not be told that this is a test.`);
+  for (const what of await sticksOut(page)) bad.push(`${name} does not fit a phone ${PHONE.width} wide: ${what}`);
+};
 
 /** Every page, as /dashboard/orders/[id]. */
 const pages = globSync('app/**/page.tsx').map((f) => `/${path.dirname(path.relative('app', f)).replace(/^\.$/, '')}`).sort();
@@ -135,7 +143,7 @@ try {
   await page.waitForSelector('.row');
   for (let i = 0; i < 2; i++) {
     await page.goto(`${site}/dashboard`);
-    await page.click('button:text("Make a pretend sale")');
+    await page.click('button:text("Send me a buyer")');
     await page.waitForSelector('text=just bought');
   }
   await page.goto(`${site}/dashboard/orders`);
@@ -149,25 +157,23 @@ try {
   await page.goto(`${site}/dashboard/try`);
   await page.fill('[name=body]', 'One pair of 43 to 5 Allen Avenue, 08030001111');
   await page.keyboard.press('Enter');
-  await page.waitForSelector('a[href^="/pay/"]');
 
-  /* The buyer pays, and the page says so by itself. */
-  await page.route('https://checkout.example/**', (r) => {
-    session = { ...session, status: 'completed', payment_status: 'succeeded', charge: { payment_id: 'pay_1', status: 'succeeded' } };
+  /* The order and the account are in the chat itself. The other ways to pay open beside it, and the chat hears about the money by itself. */
+  await page.waitForSelector('text=Transfer ₦22,500 to');
+  await look('/dashboard/try, with a payment to make');
+  await page.context().route('https://checkout.example/**', (r) => {
+    const id = r.request().url().split('/').at(-1)!;
+    sessions.set(id, { ...sessions.get(id), status: 'completed', payment_status: 'succeeded', charge: { payment_id: 'pay_1', status: 'succeeded', payment_method: 'NGN_CARD', amount: '22500.00', fees: { amount: '450.00' } } });
     return r.fulfill({ contentType: 'text/html', body: 'Paid' });
   });
-  await page.click('a[href^="/pay/"]');
-  await page.waitForURL('**/pay/**');
-  const bill = page.url();
-  await look('/pay, before paying');
-  await page.click('button:has-text("Pay ₦22,500")');
-  await page.waitForURL('https://checkout.example/**');
-  await page.goto(bill);
-  await page.waitForSelector('text=Confirmed (test payment)');
-  await look('/pay, after paying');
+  const beside = page.context().waitForEvent('page');
+  await page.click('a:has-text("Card, OPay or another way")');
+  await (await beside).close();
+  await page.waitForSelector('text=Bachs confirmed ₦22,500');
+  await page.waitForSelector('.to-pay', { state: 'detached' });
 
   /* Every page without a [part], then whatever they link to. */
-  const queue = [...pages.filter((r) => !r.includes('[')), '/shop/ziva-wears', new URL(bill).pathname];
+  const queue = [...pages.filter((r) => !r.includes('[')), '/shop/ziva-wears'];
   const seen = new Set<string>();
   const covered = new Set<string>();
   for (let at = queue.shift(); at; at = queue.shift()) {

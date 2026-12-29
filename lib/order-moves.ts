@@ -13,11 +13,10 @@ type News = 'packed' | 'on_the_way' | 'delivered' | 'refunded' | 'kept' | 'cance
 function news(to: News, o: Moved, why: string): [string, string] | null {
   const pickup = o.area === 'Pickup';
   const n = o.number;
-  const test = o.test ? ' (This is a test, so no real money moved.)' : '';
   const reason = why && ` ${why.replace(/[^.!?]$/, '$&.')}`;
   if (to === 'packed' && pickup) return [`Your order ${n} is packed and ready to pick up${o.place ? ` at ${o.place}` : ''}.`, `Your order ${n} don ready. Come carry am${o.place ? ` for ${o.place}` : ''}.`];
   if (to === 'on_the_way' && !pickup) return [`Your order ${n} is on its way to you.`, `Your order ${n} dey come.`];
-  if (to === 'refunded') return [`We have sent back ${naira(o.total)} for your order ${n}.${test}`, `We don send your ${naira(o.total)} back for order ${n}.${test}`];
+  if (to === 'refunded') return [`We have sent back ${naira(o.total)} for your order ${n}.`, `We don send your ${naira(o.total)} back for order ${n}.`];
   if (to === 'kept') return [`We looked at your order ${n}, and we cannot send the money back for this one.${reason}`, `We don check your order ${n}. We no fit send the money back for this one.${reason}`];
   if (to === 'cancelled') return [`Sorry, we had to cancel your order ${n}.${reason} Please do not pay for it. Would you like something else?`, `Sorry o, we don cancel your order ${n}.${reason} Abeg no pay for am. You wan see another thing?`];
   return null;

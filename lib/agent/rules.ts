@@ -34,6 +34,8 @@ export type Answered = {
   ask_owner?: string | null;
   /** The buyer wants their money back for one of their paid orders. The owner decides. */
   refund?: { order: number; reason: string } | null;
+  /** Another size for something they have paid for. It works until the shop packs it. */
+  change_size?: { order: number; id: string; from: string; to: string } | null;
 };
 
 /** A short name for an item in the prompt. It stays the same between messages. */
@@ -62,6 +64,17 @@ const claimsPaid = (x: string) => soundsPaid(x) &&
   !/\b(not|never|neva|once|when|until|till|after|before|if|as soon|yet|no|unless|only)\b|n['’]t\b/i.test(x);
 
 const same = (a: string, b: string) => a.toLowerCase().trim() === b.toLowerCase().trim();
+/** "Make it 44" after paying for the 43 is another size, not another sale. The model sometimes asks for the money again. */
+function swapped(v: View, o: Draft) {
+  if (/\b(another|also|too|add|more|extra|second|plus|as well|buy|order)\b/i.test(lately(v).at(-1) ?? '')) return;
+  const [l, ...others] = list(o.items);
+  const item = byCode(v, l?.id);
+  if (!item || others.length) return;
+  for (const p of v.orders) {
+    const line = p.status === 'paid' ? p.lines.find((x) => x.name === item.name && x.size !== l.option) : undefined;
+    if (line && l.option && item.sizes.some((s) => s.size === l.option)) return { order: p.number, id: l.id, from: line.size, to: l.option };
+  }
+}
 /** Models write "Yaba" for "Yaba, Surulere, Ikeja", or leave out the size of something that has none. Both are clear enough. */
 export function tidy(v: View, out: Answered): Answered {
   const o = out?.order;
@@ -70,7 +83,7 @@ export function tidy(v: View, out: Answered): Answered {
     const sizes = byCode(v, l?.id)?.sizes ?? [];
     const size = sizes.length === 1 && sizes[0].size === 'one' ? 'one' : sizes.find((s) => same(s.size, String(l?.option ?? '')))?.size;
     return { ...l, option: size ?? l?.option };
-  });
+  }).map((l) => (l.qty > 1 && !wantsSeveral(v, o) ? { ...l, qty: 1 } : l)); // the 3 of "3 Allen Avenue"
   const said = String(o.area ?? '').toLowerCase().trim();
   const pickup = pickupOf(v.shop);
   let area = o.area;
@@ -81,6 +94,8 @@ export function tidy(v: View, out: Answered): Answered {
     if (near.length === 1) area = near[0].area;
   }
   const order = { ...o, items, area };
+  const change_size = out.send_payment ? swapped(v, order) : undefined;
+  if (change_size) return { ...out, reply: inPidgin(v.talk) ? `No wahala, e don be size ${change_size.to}. You no go pay again.` : `Done, it is size ${change_size.to} now. Nothing more to pay.`, order: null, send_payment: false, change_size };
   // One payment button is enough, unless they ask for it again or the order has changed.
   const sent = v.orders.find((x) => x.status === 'waiting');
   const again = /\b(pay|payment|link|button|again|resend|send|expired?|account)\b/i.test(lately(v).at(-1) ?? '');
@@ -88,6 +103,28 @@ export function tidy(v: View, out: Answered): Answered {
   return { ...out, order, send_payment };
 }
 export const totalOf = (v: View, o: Draft) => list(o.items).reduce((t, l) => t + l.unit_price * l.qty, 0) + (v.areas.find((a) => a.area === o.area)?.charge ?? 0);
+
+/** Where an order goes, as it is kept in the records. */
+export const addressOf = (o: Draft) => [o.receiver && `for ${o.receiver}`, o.address].filter(Boolean).join(', ').slice(0, 300);
+/** An open order that keeps its goods and price, but goes to another address or phone number now. Paid is fine too, until it is packed. */
+export function corrected(v: View, o?: Draft | null) {
+  if (!o || !o.address || String(o.phone ?? '').replace(/\D/g, '').length < 10) return;
+  const at = v.orders.find((x) => ['waiting', 'paid'].includes(x.status) && x.area === o.area && sameGoods(v, o, x));
+  return at && (at.address !== addressOf(o) || at.phone !== String(o.phone).slice(0, 20)) ? at : undefined;
+}
+
+const sentences = (s: string) => s.match(/[^.!?\n]+(?:[.!?]+(?=\s|$)|[.!?](?=\S)|\n|$)/g) ?? [];
+/** Every price in a message: "₦22,500", "22500" and "22.5k" are all 22500. A phone number is not one. */
+const pricesIn = (s: string) => [...s.toLowerCase().replace(/(\d),(?=\d{3})/g, '$1').matchAll(/(?<![\d.])(\d+(?:\.\d+)?)\s*(k\b)?(?![\d])/g)]
+  .map((m) => Math.round(Number(m[1]) * (m[2] ? 1000 : 1))).filter((n) => n >= 1000 && n < 100_000_000);
+/** The goods, the address and the total stand under this message by themselves, so what the model says about them again is left out. */
+export function saysOnce(v: View, out: Answered): Answered {
+  if (!out?.reply || !out.send_payment || !out.order) return out;
+  const total = totalOf(v, out.order);
+  const sizes = list(out.order.items).map((l) => l.option || 'one').filter((s) => s !== 'one');
+  const rest = sentences(out.reply).filter((x) => !pricesIn(x).includes(total) && !sizes.some((s) => names(x, s)) && !/\b(all set|e don set)\b/i.test(x)).join('').trim();
+  return { ...out, reply: rest || (inPidgin(v.talk) ? 'E don set.' : 'All set.') };
+}
 
 /** The price a buyer named for this item in their latest message, if they named one: "320" for a ₦330,000 phone is ₦320,000. */
 export function offerIn(message: string, price: number): number | null {
@@ -176,6 +213,49 @@ function paidInside(v: View, o: Draft) {
   return v.orders.find((p) => isPaid(p) && p.lines.every((l) => has(l.name, l.size, l.quantity)) && !sameGoods(v, o, p));
 }
 
+const LETTERS: Record<string, RegExp> = { s: /\bsmall\b/i, m: /\b(medium|mid)\b/i, l: /\blarge\b/i, xl: /\b(extra|x)[- ]?large\b/i, xxl: /\b(2xl|double x|xx[- ]?large)\b/i };
+/** Whether a size is said in a message: "size43" and "128 gb" are, but the 43 in a phone number is not. */
+function names(body: string, size: string) {
+  const text = body.toLowerCase();
+  const plain = size.toLowerCase().trim();
+  const number = /^\d+(\.\d+)?/.exec(plain)?.[0];
+  if (number) return new RegExp(`(?<![\\d.])${number.replace('.', '\\.')}(?![\\d]|\\.\\d)`).test(text);
+  return LETTERS[plain]?.test(text) || ` ${text.replace(/[^\p{L}\p{N}]+/gu, ' ')} `.includes(` ${plain.replace(/[^\p{L}\p{N}]+/gu, ' ').trim()} `);
+}
+const sizeKnown = (v: View, name: string, size: string) =>
+  v.talk.some((m) => m.who !== 'event' && names(m.body, size)) || v.orders.some((o) => o.lines.some((l) => l.name === name && l.size === size));
+
+const SEVERAL = /\b(two|three|four|five|six|seven|eight|nine|ten|twelve|twenty|both|each|couple|pairs|dozen|another|again|more|extra|plus|all|add)\b/i;
+/** Whether anybody spoke of more than one. The 3 of "3 Allen Avenue", a size, a price and a phone number do not count. */
+function wantsSeveral(v: View, o: Draft) {
+  const flat = (s: string) => ` ${s.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, ' ').trim()} `;
+  const address = flat(String(o.address ?? ''));
+  const sizes = v.items.flatMap((i) => i.sizes.map((s) => /^\d+/.exec(s.size)?.[0]));
+  return v.talk.filter((m) => m.who === 'buyer' || (m.who === 'agent' && m.body.includes('?'))).some((m) => {
+    if (SEVERAL.test(m.body)) return true;
+    const words = flat(m.body).trim().split(' ');
+    return words.some((w, i) => /^\d{1,2}$/.test(w) && Number(w) > 1 && !sizes.includes(w)
+      && !address.includes(` ${[w, words[i + 1]].filter(Boolean).join(' ')} `) && !/^(number|no|house|flat|block|plot)$/.test(words[i - 1] ?? ''));
+  });
+}
+const PICKS_UP = /\b(pick\w*|collect\w*|come (and |to )?(get|take|carry|your|the)|carry am|self)\b/i;
+const justPaid = (v: View) => v.talk.at(-1)?.who === 'event' && v.talk.at(-1)!.body.startsWith('Bachs confirmed');
+
+/** A price in the message that does not fit this order, such as another total. */
+function wrongPrice(v: View, o: Draft, reply: string) {
+  const total = totalOf(v, o);
+  const plain = reply.replace(/(?:\+?234|0)[\d\s]{9,13}/g, '');
+  const parts = [total, ...v.areas.map((a) => a.charge), ...list(o.items).flatMap((l) => [l.unit_price, l.unit_price * l.qty, byCode(v, l.id)?.price ?? 0])];
+  const totals = sentences(plain).filter((x) => /\b(total|in all|everything|altogether|deliver\w*)\b/i.test(x) && pricesIn(x).length > 0 && !pricesIn(x).includes(total)).flatMap(pricesIn);
+  return totals.find((n) => !v.areas.some((a) => a.charge === n)) ?? pricesIn(plain).find((n) => !parts.includes(n));
+}
+/** The order under the message has the right total. If the model gets it wrong twice, leaving its sentence out beats leaving the buyer waiting. */
+function dropWrong(v: View, out: Answered): Answered {
+  if (!out?.reply || !out.send_payment || !out.order) return out;
+  const rest = sentences(out.reply).filter((x) => wrongPrice(v, out.order!, x) === undefined).join('').trim();
+  return { ...out, reply: rest || (inPidgin(v.talk) ? 'E don set.' : 'All set.') };
+}
+
 /** What is wrong with an answer, in words the model can act on. Nothing goes to a buyer while this finds something. */
 export function check(v: View, out: Answered): string[] {
   const bad: string[] = [];
@@ -183,20 +263,32 @@ export function check(v: View, out: Answered): string[] {
   if (out.reply.length > 1500) bad.push('reply is far too long');
   const paid = v.orders.some(isPaid);
   if (!paid && out.reply.split(/[.!?\n]/).some(claimsPaid)) bad.push('no payment has been confirmed by Bachs, so do not say that money has arrived');
-  const news = v.talk.at(-1);
-  if (news?.who === 'event' && news.body.startsWith('Bachs confirmed') && !out.reply.split(/[.!?\n]/).some((x) => claimsPaid(x) || /\b(have|got) your (payment|money)\b/i.test(x)))
+  if (justPaid(v) && !out.reply.split(/[.!?\n]/).some((x) => claimsPaid(x) || /\b(have|got) your (payment|money)\b/i.test(x)))
     bad.push('Bachs has just confirmed their payment, so first tell them it came in and for which goods');
 
   if (notTold(v) && !out.ask_owner) bad.push('the shop has not told you the answer to that, so do not say yes or no; put the question in ask_owner, say what you do know, and that you will message them here about the rest');
   const back = v.orders.filter((o) => o.status === 'refunded').length > 0;
   if (!back && out.reply.split(/[.!?\n]/).some((x) => /\b(refunded|(sent|send|sending) (it|your money|the money|the cash) back|refund (is|has been|was) (done|approved|sent|on its way|processed)|(will|go) refund you|(process|start|issue|arrange|do|make|processing|issuing|arranging|sending|handling) (your|the|a) refund)\b/i.test(x) && !/\b(not|never|no|once|when|if|until|cannot)\b|n['’]t\b/i.test(x)))
     bad.push('no refund has been decided, so do not promise one or say it is done; say that we have the request and will message them here');
-  if (!v.orders.some((o) => ['packed', 'on_the_way', 'delivered', 'refund_asked', 'refunded'].includes(o.status)) && out.reply.split(/[.!?\n]/).some((x) => /\b(packed|on (its|the) way|dispatched|shipped|(rider|courier) (has|don)|left the shop)\b/i.test(x) && !/\b(not|never|once|when|will|go|soon|as soon|after|before|if|until|getting|being)\b|n['’]t\b/i.test(x)))
+  if (!v.orders.some((o) => ['packed', 'on_the_way', 'delivered', 'refund_asked', 'refunded'].includes(o.status)) && out.reply.split(/[.!?\n]/).some((x) => /\b(packed|on (its|the) way|dispatched|shipped|(rider|courier) (has|don)|left the shop)\b/i.test(x) && !/\b(not|never|once|when|(will|to) (be|get)|go (be|pack|dispatch|ship|leave|send|carry)|soon|as soon|after|before|if|until|getting|being)\b|n['’]t\b/i.test(x)))
     bad.push('no order of theirs is packed or on its way yet, so do not say so; say that it is being prepared');
   if (out.refund) {
     const o = v.orders.find((x) => x.number === Number(out.refund!.order));
     if (!o || !REFUNDABLE.includes(o.status)) bad.push(o ? `order ${o.number} is ${o.status === 'waiting' ? 'not paid' : 'already being looked at or refunded'}, so set refund to null` : 'refund needs the number of one of their own orders');
     else if (!out.refund.reason?.trim()) bad.push('refund needs a reason; ask what is wrong first');
+  }
+
+  if (out.change_size) {
+    const c = out.change_size;
+    const o = v.orders.find((x) => x.number === Number(c.order));
+    const item = byCode(v, c.id);
+    const line = o?.lines.find((l) => l.name === item?.name && l.size === c.from);
+    const left = item?.sizes.find((s) => s.size === c.to)?.left;
+    if (!item || !line) bad.push('change_size needs the number of one of their paid orders, and the item and size that are in it now');
+    else if (o!.status !== 'paid') bad.push(o!.status === 'waiting' ? 'that order is not paid yet, so set change_size to null, put the new size in order and send a new payment' : 'that order is packed already, so its size cannot be changed; set change_size to null and say so');
+    else if (left === undefined) bad.push(`${item.name} comes in: ${item.sizes.map((s) => s.size).join(', ')}`);
+    else if (c.to === c.from || o!.lines.some((l) => l.name === item.name && l.size === c.to)) bad.push(`size ${c.to} is in that order already, so set change_size to null`);
+    else if (left < line.quantity) bad.push(`${item.name} ${c.to} has only ${left} left, so set change_size to null and offer what is there`);
   }
 
   if (lately(v).some((m) => HEALTH.test(m)) && /\bsafe(ly)?\b|\bcan (eat|enjoy|have)\b/i.test(out.reply)) bad.push('do not promise that anything is safe for someone with a health problem; say what is in it and what is not, as the shop facts put it');
@@ -230,6 +322,7 @@ export function check(v: View, out: Answered): string[] {
     if (left === undefined) bad.push(`${item.name} needs a size: ${item.sizes.map((s) => s.size).join(', ')}`);
     else if (!Number.isInteger(l.qty) || l.qty < 1) bad.push('quantity must be a whole number');
     else if (key in wanted) bad.push(`put all of ${item.name} ${size} on one line`);
+    else if (size !== 'one' && !sizeKnown(v, item.name, size)) bad.push(`nobody has said size ${size} of ${item.name} in this chat, so do not guess it; ask which size, and leave send_payment false`);
     else if (left < (wanted[key] = l.qty)) bad.push(`${item.name} ${size === 'one' ? '' : size} has only ${left} left`);
     const h = roundOf(v, item);
     const low = Math.min(canGoTo(item, h.round), h.said ?? Infinity);
@@ -240,6 +333,11 @@ export function check(v: View, out: Answered): string[] {
   const areas = [...v.areas.map((a) => a.area), ...(pickup ? [pickup] : [])];
   if (!areas.includes(o.area ?? '')) bad.push(areas.length ? `area must be exactly one of: ${areas.join(' | ')}` : 'this shop has not said where it delivers yet; ask the owner with ask_owner');
   else if (!o.address && o.area !== pickup) bad.push('address is missing');
+  // Many shops deliver to the very place they are in, so the model mixes the two up.
+  else if (o.area === pickup && !v.talk.some((m) => PICKS_UP.test(m.body) && (m.who === 'buyer' || (m.who === 'agent' && m.body.includes('?'))))) bad.push('the buyer has not said that they will pick it up; use the delivery area that fits their address, or ask');
+  const total = totalOf(v, o);
+  const wrong = wrongPrice(v, o, out.reply);
+  if (wrong !== undefined) bad.push(`you say ${naira(wrong)}, but this order comes to ${naira(total)} (area: ${o.area}); make the two agree`);
   if (String(o.phone ?? '').replace(/\D/g, '').length < 10) bad.push('a full phone number is missing');
   return bad;
 }
@@ -269,18 +367,19 @@ export function sellsBadly(v: View, out: Answered): string[] {
   if (/\b(last|final|lowest|best) (price|offer|figure)\b|\bprice is final\b/i.test(out.reply) && list(out.haggling).some((h) => Number(h.price) > (byCode(v, h.id)?.lowest ?? 0))) bad.push('that is not your last price, so do not call it the last, final or best price');
   if (ASKS_TO_SEND.test(out.reply)) {
     const missing = check(v, { ...out, send_payment: true });
-    bad.push(`do not ask whether to send payment; if everything needed is known, fill in order, set send_payment to true and give the total${missing.length ? `. Not right in order yet: ${missing.join('; ')}` : ''}`);
+    bad.push(`do not ask whether to send payment; if everything needed is known, fill in order, set send_payment to true ${missing.length ? `. Not right in order yet: ${missing.join('; ')}` : ''}`);
   }
   if (/\bfull name\b/i.test(out.reply)) bad.push('do not ask for a full name; any name is enough, and a name is not needed to send payment');
   if (out.send_payment && out.order && !open) {
     const total = totalOf(v, out.order);
     const short = `${total / 1000}k`;
     const said = out.reply.replace(/[,\s]/g, '').toLowerCase();
-    if (!said.includes(String(total)) && !said.includes(short)) bad.push(`give the buyer one price for everything, ${naira(total)}, and do not split off the delivery`);
+    // The order and its total stand under the message, so it need not say a price. If it does, it has to be the whole one.
+    if (/₦\s?\d|\b\d+k\b/i.test(out.reply) && !said.includes(String(total)) && !said.includes(short)) bad.push(`give the buyer one price for everything, ${naira(total)}, and do not split off the delivery`);
   } else {
     if (!open && !paid && /\b(button|card|link)\b/i.test(out.reply) && /\bpay/i.test(out.reply)) bad.push('it talks about a way to pay, but none has been sent; set send_payment to true if everything is known, or ask for what is missing');
     const bought = out.order && v.orders.some((o) => isPaid(o) && sameGoods(v, out.order!, o));
-    if (!open && !bought && out.order && !check(v, { ...out, send_payment: true }).length) bad.push('everything needed is known, so set send_payment to true now and give the total, instead of asking again; if they asked something, answer that too');
+    if (!open && !bought && out.order && !check(v, { ...out, send_payment: true }).length) bad.push('everything needed is known, so set send_payment to true now, instead of asking again; if they asked something, answer that too');
   }
   if (!out.refund && /\b(refund|money back|return my money|my money)\b/i.test(lately(v).at(-1) ?? '') && v.orders.some((o) => o.status !== 'paid' && REFUNDABLE.includes(o.status))) bad.push('if they are asking for the money of a paid order back and have said why, fill in refund; if they have not said why, ask');
   if (!out.refund && /\bcancel\b/i.test(lately(v).at(-1) ?? '') && v.orders.some((o) => REFUNDABLE.includes(o.status))) bad.push('if they want to cancel a paid order, fill in refund with their reason and say that we have the request; do not make up a rule about cancelling');
@@ -331,11 +430,8 @@ export function sendsIt(v: View, out: Answered): Answered {
   const known = Object.fromEntries(Object.entries(out.order ?? {}).filter(([, x]) => x && (!Array.isArray(x) || x.length)));
   const full = tidy(v, { ...out, order: { ...v.draft, ...known }, send_payment: true });
   if (!full.send_payment || check(v, full).length) return out;
-  const total = totalOf(v, full.order!);
   const rest = (out.reply.match(/[^.!?]+(?:[.!?]+(?=\s|$)|[.!?](?=\S)|$)/g) ?? []).filter((s) => !ASKS_TO_SEND.test(s)).join('').trim();
-  const said = rest.replace(/[,\s]/g, '').toLowerCase();
-  const reply = said.includes(String(total)) || said.includes(`${total / 1000}k`) ? rest : `${rest} ${inPidgin(v.talk) ? `Everything na ${naira(total)}.` : `That is ${naira(total)} in total.`}`.trim();
-  return { ...full, reply };
+  return { ...full, reply: rest || (inPidgin(v.talk) ? 'E don set.' : 'All set.') };
 }
 
 export type Ask = (prompt: string) => Promise<Answered>;
@@ -346,13 +442,15 @@ export async function think(v: View, prompt: string, ask: Ask): Promise<Answered
   const first = sendsIt(v, tidy(v, await ask(prompt)));
   const wrong = problems(first);
   const bad = [...wrong, ...(first?.reply ? [...sellsBadly(v, first), ...soundsWrong(first, inPidgin(v.talk))] : [])];
-  if (!bad.length) return first;
-  const second = sendsIt(v, tidy(v, await ask(`${prompt}\n\nYour last answer was ${JSON.stringify(first)}\nIt cannot be used: ${bad.join('; ')}. Write a new answer that fixes this and keeps the rest. The buyer never saw the last one.`)));
-  if (!problems(second).length) return second;
+  if (!bad.length) return saysOnce(v, first);
+  const second = dropWrong(v, sendsIt(v, tidy(v, await ask(`${prompt}\n\nYour last answer was ${JSON.stringify(first)}\nIt cannot be used: ${bad.join('; ')}. Write a new answer that fixes this and keeps the rest. The buyer never saw the last one.`))));
+  if (!problems(second).length) return saysOnce(v, second);
   // Rewording can lose the question for the owner.
   const both = second && { ...second, ask_owner: second.ask_owner || first?.ask_owner };
-  if (!problems(both).length) return both;
-  if (!wrong.length) return first; // only its wording was off
+  if (!problems(both).length) return saysOnce(v, both);
+  if (!wrong.length) return saysOnce(v, first); // only its wording was off
+  // Nobody who has just paid may read "one moment".
+  if (justPaid(v)) return { reply: inPidgin(v.talk) ? 'Your money don enter, thank you! We go message you here about the rest.' : 'We have your payment, thank you! We will message you here about the rest.' };
   const said = v.talk.filter((m) => m.who === 'buyer').at(-1)?.body.slice(0, 300) ?? '';
   return {
     reply: 'One moment, let me sort this out for you. I will message you here.',

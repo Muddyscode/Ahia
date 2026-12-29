@@ -3,12 +3,12 @@ import type { AppKey } from '@/components/icons';
 import { all, run } from '@/lib/db';
 import { TEST_MODE } from '@/lib/env';
 import { naira } from '@/lib/money';
-import { openOrder, SoldOut } from '@/lib/payments';
+import { changeSize, openOrder, SoldOut } from '@/lib/payments';
 import { deliver, sayToBuyer } from '@/lib/send';
 import { areasOf, itemsOf, releaseUnpaid, type ShopRow } from '@/lib/shop-data';
 import { askGemini } from './gemini';
 import { buyerPrompt } from './prompt';
-import { byCode, changedOrder, haggleAfter, picturesIn, REFUNDABLE, think, type Answered, type Ask, type Draft, type Haggle, type View } from './rules';
+import { addressOf, byCode, changedOrder, corrected, haggleAfter, picturesIn, REFUNDABLE, think, type Answered, type Ask, type Draft, type Haggle, type View } from './rules';
 
 type ChatRow = { id: string; shop_id: string; app: AppKey | 'try'; buyer: string; haggle: Record<string, Haggle>; draft: Draft | null; answered_id: string; taken_over: boolean };
 type Message = { id: string; who: 'buyer' | 'agent' | 'owner' | 'event'; body: string; shown: string[]; order_id: string | null };
@@ -59,7 +59,7 @@ function save(chat: ChatRow, v: View, out: Answered, seen: string) {
       const area = v.areas.find((a) => a.area === o.area);
       orderId = await openOrder(q, {
         shopId: v.shop.id, chatId: chat.id, buyer: String(o.buyer_name || chat.buyer || 'Buyer').slice(0, 60), phone: String(o.phone).slice(0, 20),
-        area: area?.area ?? 'Pickup', address: area ? [o.receiver && `for ${o.receiver}`, o.address].filter(Boolean).join(', ').slice(0, 300) : '',
+        area: area?.area ?? 'Pickup', address: area ? addressOf(o) : '',
         courier: area?.courier ?? '', delivery: area?.charge ?? 0, gift: Boolean(o.gift), note: [o.when, o.note].filter(Boolean).join('. ').slice(0, 300),
         lines: o.items!.map((l) => ({ itemId: byCode(v, l.id)!.id, size: l.option || 'one', quantity: l.qty, price: l.unit_price })),
         test: TEST_MODE || chat.app === 'try',
@@ -67,6 +67,9 @@ function save(chat: ChatRow, v: View, out: Answered, seen: string) {
     }
     // They want something else now, so the old payment must not be paid by mistake.
     else if (changedOrder(v, o)) await releaseUnpaid(q, chat.id);
+    const fix = out.send_payment ? undefined : corrected(v, o);
+    if (fix && o) await q(`update orders set address = $3, phone = $4 where chat_id = $1 and number = $2 and status in ('waiting', 'paid')`, [chat.id, fix.number, addressOf(o), String(o.phone).slice(0, 20)]);
+    if (out.change_size) await changeSize(q, chat.id, Number(out.change_size.order), { itemId: byCode(v, out.change_size.id)!.id, from: out.change_size.from, to: out.change_size.to });
     for (const what of words(out.missing)) await q('insert into missed (shop_id, what) values ($1, $2) on conflict (shop_id, what) do update set times = missed.times + 1, last_at = now()', [v.shop.id, what]);
     for (const w of (Array.isArray(out.tell_when_back) ? out.tell_when_back : []).slice(0, 5))
       if (w?.what) await q('insert into waits (chat_id, what, item_id, size) values ($1, $2, $3, $4) on conflict do nothing', [chat.id, String(w.what).slice(0, 80), byCode(v, w.id)?.id ?? null, String(w.option ?? '').slice(0, 20)]);

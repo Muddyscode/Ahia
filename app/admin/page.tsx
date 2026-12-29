@@ -3,7 +3,6 @@ import { Facts, ShopLine, Title } from '@/components/admin/parts';
 import { Bars, Empty } from '@/components/dash/parts';
 import { Icon } from '@/components/icons';
 import { allShops, marketToday, requireAdmin } from '@/lib/admin';
-import { TEST_MODE } from '@/lib/env';
 import { naira } from '@/lib/money';
 
 export default async function Overview() {
@@ -13,7 +12,7 @@ export default async function Overview() {
   const refunds = shops.filter((s) => s.refunds > 1 && s.refunds > s.week_orders * 0.1);
   return (
     <>
-      <Title sub={TEST_MODE ? 'Test mode. These are pretend sales.' : 'Everything sold through Ahia.'}>Today in the market</Title>
+      <Title sub="Everything sold through Ahia.">Today in the market</Title>
       <Facts facts={[
         ['Sold today', naira(m.sold), `${m.orders} ${m.orders === 1 ? 'order' : 'orders'}`],
         ['Our share', naira(m.fee), 'after limits'],

@@ -23,6 +23,7 @@ const ANSWER = shape({
     }), type: ['object', 'null'],
   },
   send_payment: flag, ask_owner: { type: ['string', 'null'] }, refund: { ...shape({ order: { type: 'integer' }, reason: text }), type: ['object', 'null'] },
+  change_size: { ...shape({ order: { type: 'integer' }, id: text, from: text, to: text }), type: ['object', 'null'] },
 });
 
 const word = (...options: string[]) => ({ type: 'string', enum: options });

@@ -1,4 +1,3 @@
-import Link from 'next/link';
 import { DashPage } from '@/components/dash/page';
 import { Empty } from '@/components/dash/parts';
 import { Form } from '@/components/ui/form';
@@ -7,13 +6,18 @@ import { AGENT_ON } from '@/lib/agent/gemini';
 import { run } from '@/lib/db';
 import { myShop } from '@/lib/my-shop';
 import { messagesOf } from '@/lib/shop-data';
+import { Pay } from '@/components/dash/pay';
+import { savedWays } from '@/lib/bachs';
+import { toPay } from '@/lib/send';
 import { practise, practiseAgain } from '../actions';
 
 export default async function TryPage() {
   const shop = await myShop();
   const [chat] = await run<{ id: string }>(`select id from chats where shop_id = $1 and app = 'try'`, [shop.id]);
   const messages = chat ? await messagesOf(shop.id, chat.id) : [];
-  const orders = chat ? await run<{ id: string }>(`select id from orders where chat_id = $1 and status = 'waiting'`, [chat.id]) : [];
+  const [open] = chat ? await run<{ id: string; test: boolean }>(`select id, test from orders where chat_id = $1 and status = 'waiting' and hold_until > now() order by created_at desc limit 1`, [chat.id]) : [];
+  const order = open ? await toPay(open.id) : null;
+  const ways = open ? await savedWays(open) : null;
   return (
     <DashPage title="Play the buyer" sub="Only you see this chat.">
       <KeepFresh />
@@ -23,7 +27,7 @@ export default async function TryPage() {
           {messages.map((m) => (
             <div key={m.id} className={`bubble ${m.who === 'buyer' ? 'agent' : m.who === 'agent' ? 'buyer' : 'event'}`}>
               {m.photos.map((p) => <img key={p} src={p} alt="" />)}{m.body}
-              {orders.some((o) => o.id === m.order_id) && <div><Link className="btn small" href={`/pay/${m.order_id}`}>Pay</Link></div>}
+              {order && open.id === m.order_id && <Pay id={open.id} order={order} ways={ways} />}
             </div>
           ))}
           {!messages.length && <Empty>{AGENT_ON ? 'Ask for something. Bargain. Send one word. See if it keeps up.' : 'Ahia needs its Google key before it can talk. Everything else is ready.'}</Empty>}

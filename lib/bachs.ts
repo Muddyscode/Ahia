@@ -1,8 +1,8 @@
 import 'server-only';
 import { createHmac, timingSafeEqual } from 'node:crypto';
 import { run } from './db';
-import { SITE_PUBLIC, SITE_URL } from './env';
-import { confirmPayment } from './payments';
+import type { Bank, Ways } from './pay-text';
+import { settle } from './payments';
 
 const KEY = process.env.BACHS_SECRET_KEY ?? '';
 /** A live key moves real money. Every other key is for Bachs' test side, called the sandbox. */
@@ -12,70 +12,153 @@ export const BACHS_ON = Boolean(KEY);
 /** Test money never pays for a real order, and real money is never taken for a test. */
 export const bachsTakes = (order: { test: boolean }) => BACHS_ON && order.test !== LIVE;
 
-/** What we read of a payment page. The rest is ignored. */
-type Session = {
-  checkout_id: string; checkout_url?: string; status: string; payment_status?: string | null; amount?: string; currency?: string; reference?: string | null;
-  charge?: { payment_id?: string | null; status?: string } | null;
-};
+/** Bachs wants an email address for every payment. Asking the buyer for theirs would be one more step, so the receipts come to us. */
+const RECEIPTS = process.env.RECEIPT_EMAIL || (LIVE ? '' : 'receipts@example.com');
 
-async function bachs(path: string, body?: object, once?: string): Promise<Session> {
-  const res = await fetch(`${BASE}/v1/${path}`, {
-    method: body ? 'POST' : 'GET',
-    headers: { authorization: `Bearer ${KEY}`, ...(body && { 'content-type': 'application/json' }), ...(once && { 'idempotency-key': once }) },
-    body: body && JSON.stringify(body), signal: AbortSignal.timeout(15_000), cache: 'no-store',
-  });
-  const answer = (await res.json().catch(() => ({}))) as Session & { detail?: unknown; error_code?: string };
-  if (!res.ok) throw new Error(`Bachs ${res.status} ${answer.error_code ?? ''}: ${JSON.stringify(answer.detail ?? 'no details').slice(0, 200)}`);
-  return answer;
+/** What we read of Bachs' answers. The rest is ignored. */
+type Session = {
+  checkout_id: string; checkout_url?: string | null; status: string; payment_status?: string | null; amount?: string; currency?: string; reference?: string | null;
+  charge?: { payment_id?: string | null; status?: string; payment_method?: string | null; amount?: string; fees?: { amount?: string } | null; merchant_bears_cost?: boolean } | null;
+};
+type Confirmed = { next_step?: { bank_account?: Partial<Bank> | null } | null };
+
+/** `once` makes a second try safe: Bachs then repeats its first answer instead of doing it again. */
+async function bachs<T = Session>(path: string, body?: object, once?: string): Promise<T> {
+  for (let attempt = 0; ; attempt++) {
+    let problem: string;
+    try {
+      const res = await fetch(`${BASE}/v1/${path}`, {
+        method: body ? 'POST' : 'GET',
+        headers: { authorization: `Bearer ${KEY}`, ...(body && { 'content-type': 'application/json' }), ...(once && { 'idempotency-key': once }) },
+        body: body && JSON.stringify(body), signal: AbortSignal.timeout(10_000), cache: 'no-store',
+      });
+      const answer = (await res.json().catch(() => ({}))) as T & { detail?: unknown; error_code?: string };
+      if (res.ok) return answer;
+      problem = `Bachs ${res.status} ${answer.error_code ?? ''}: ${JSON.stringify(answer.detail ?? 'no details').slice(0, 200)}`;
+      if (res.status < 500) throw new BachsRefused(problem);
+    } catch (e) {
+      if (e instanceof BachsRefused) throw e;
+      problem = `Bachs: ${e instanceof Error ? e.name : 'no connection'}`;
+    }
+    if (attempt >= 1) throw new Error(problem);
+    await new Promise((r) => setTimeout(r, 500));
+  }
+}
+class BachsRefused extends Error {}
+
+const shared = globalThis as { ahiaMethods?: { at: number; ids: Promise<string[] | undefined> } };
+/** Every way to pay that our Bachs account has, without the transfer that is in the chat already. A new one at Bachs shows up here by itself. */
+function otherMethods() {
+  if (!shared.ahiaMethods || Date.now() - shared.ahiaMethods.at > 3_600_000) {
+    const ids = bachs<{ payment_methods?: { id: string }[] }>('payment-methods')
+      .then((a) => a.payment_methods?.map((m) => m.id).filter((id) => id !== 'NGN_BANK_TRANSFER'))
+      .catch(() => { shared.ahiaMethods = undefined; return undefined; });
+    shared.ahiaMethods = { at: Date.now(), ids };
+  }
+  return shared.ahiaMethods.ids;
 }
 
-/** The page where this order is paid, or null when it can no longer be paid. Asking twice gives the same page. */
-export async function payAt(orderId: string): Promise<string | null> {
+type Way = 'page' | 'transfer';
+const referenceOf = (orderId: string, way: Way) => (way === 'page' ? orderId : `${orderId}:transfer`);
+type Row = { minutes: number; outside_id: string | null; url: string | null; bank: Bank | null };
+/** Our note of one way to pay. It is written before Bachs is asked, so that asking again repeats the same words. */
+async function note(orderId: string, way: Way, minutes: number) {
+  await run('insert into checkouts (order_id, way, minutes) values ($1, $2, $3) on conflict do nothing', [orderId, way, minutes]);
+  return (await run<Row>('select minutes, outside_id, url, bank from checkouts where order_id = $1 and way = $2', [orderId, way]))[0];
+}
+const session = (orderId: string, way: Way, o: { total: number; number: number }, minutes: number, more: object) =>
+  bachs('checkout-sessions', {
+    pricing: { currency: 'NGN', amount: o.total.toFixed(2) }, reference: referenceOf(orderId, way),
+    metadata: { order_id: orderId, order_number: String(o.number) }, expires_in_minutes: minutes, ...(RECEIPTS && { customer: { email: RECEIPTS } }), ...more,
+  }, `order_${orderId}_${way}`);
+
+/** A bank account that takes this order's money and nothing else. Bachs sends a transfer of less than the price back to the buyer. */
+async function accountFor(orderId: string, o: { total: number; number: number; minutes: number }): Promise<Bank | null> {
+  if (!RECEIPTS) return null;
+  const row = await note(orderId, 'transfer', o.minutes);
+  if (row.bank) return row.bank;
+  const made = await session(orderId, 'transfer', o, row.minutes, { ui_mode: 'custom' });
+  // Saved before the account is asked for, so money sent to it is always found.
+  await run(`update checkouts set outside_id = $2 where order_id = $1 and way = 'transfer'`, [orderId, made.checkout_id]);
+  const { next_step } = await bachs<Confirmed>(`checkout-sessions/${encodeURIComponent(made.checkout_id)}/confirm`, { payment_method: 'NGN_BANK_TRANSFER', currency: 'NGN' }, `order_${orderId}_account`);
+  const { bank_name, account_number, account_name } = next_step?.bank_account ?? {};
+  if (!bank_name || !account_name || !/^\d{10}$/.test(account_number ?? '')) throw new Error('Bachs sent no bank account');
+  const bank = { bank_name, account_number: account_number!, account_name };
+  await run(`update checkouts set bank = $2 where order_id = $1 and way = 'transfer'`, [orderId, JSON.stringify(bank)]);
+  return bank;
+}
+
+async function pageFor(orderId: string, o: { total: number; number: number; minutes: number }, only?: string[]): Promise<string> {
+  const row = await note(orderId, 'page', o.minutes);
+  if (row.url) return row.url;
+  const made = await session(orderId, 'page', o, row.minutes, (only?.length ?? 0) > 0 ? { payment_method_types: only } : {});
+  if (!made.checkout_url?.startsWith('https://') || !made.checkout_id) throw new Error('Bachs sent no payment page');
+  await run(`update checkouts set outside_id = $2, url = $3 where order_id = $1 and way = 'page'`, [orderId, made.checkout_id, made.checkout_url]);
+  return made.checkout_url;
+}
+
+/** The ways to pay an order, or null when it can no longer be paid. Asking twice gives the same ones. If one fails, the other still works. */
+export async function waysToPay(orderId: string): Promise<Ways | null> {
   const [o] = await run<{ total: number; test: boolean; number: number; minutes: number }>(
     `select goods_total + delivery as total, test, number, greatest(1, ceil(extract(epoch from hold_until - now()) / 60))::int as minutes
      from orders where id = $1 and status = 'waiting' and hold_until > now()`, [orderId]);
   if (!o || !bachsTakes(o)) return null;
-  await run('insert into checkouts (order_id, minutes) values ($1, $2) on conflict do nothing', [orderId, o.minutes]);
-  const [page] = await run<{ url: string | null; minutes: number }>('select url, minutes from checkouts where order_id = $1', [orderId]);
-  if (page.url) return page.url;
-  const back = `${SITE_URL}/pay/${orderId}`;
-  const made = await bachs('checkout-sessions', {
-    pricing: { currency: 'NGN', amount: o.total.toFixed(2) },
-    // Naira only, so the buyer sees the one price they agreed to.
-    payment_method_types: ['NGN_CARD', 'NGN_BANK_TRANSFER', 'NGN_OPAY'],
-    reference: orderId, metadata: { order_id: orderId, order_number: String(o.number) }, expires_in_minutes: page.minutes,
-    // Bachs refuses addresses that only this computer can open.
-    ...(SITE_PUBLIC && { success_url: back, cancel_url: back }),
-  }, `order_${orderId}`);
-  if (!made.checkout_url?.startsWith('https://') || !made.checkout_id) throw new Error('Bachs sent no payment page');
-  await run('update checkouts set outside_id = $2, url = $3 where order_id = $1', [orderId, made.checkout_id, made.checkout_url]);
-  return made.checkout_url;
+  const failed = (e: unknown) => { console.error(e instanceof Error ? e.message : e); return null; };
+  const bank = await accountFor(orderId, o).catch(failed);
+  // Without an account in the chat, the page has to offer transfers too.
+  const url = await pageFor(orderId, o, bank ? await otherMethods() : undefined).catch(failed);
+  if (!bank && !url) throw new Error('Bachs gave no way to pay');
+  return { bank, url };
+}
+
+/** The ways that were made when the message went out. Null when Bachs does not take this order, so something else has to stand in. */
+export async function savedWays(order: { id: string; test: boolean }): Promise<Ways | null> {
+  if (!bachsTakes(order)) return null;
+  const rows = await run<Row>('select minutes, outside_id, url, bank from checkouts where order_id = $1', [order.id]);
+  return { bank: rows.find((r) => r.bank)?.bank ?? null, url: rows.find((r) => r.url)?.url ?? null };
 }
 
 const DONE = ['succeeded', 'accepted', 'overpaid'];
-/** Whether Bachs says that this order's whole price has come in. */
-export const isSettled = (s: Session, orderId: string, total: number) =>
+/** Whether Bachs says that this order's whole price has come in. The price stays in naira, whatever the buyer paid with. */
+export const isSettled = (s: Session, reference: string, total: number) =>
   s.status === 'completed' && s.payment_status === 'succeeded' && DONE.includes(s.charge?.status ?? '')
-  && s.reference === orderId && s.currency === 'NGN' && Number(s.amount) >= total;
+  && s.reference === reference && s.currency === 'NGN' && Number(s.amount) >= total;
 
+/** What Bachs really kept, in naira. Its part differs from one way to pay to the next, and is given in the money the buyer used. */
+export function chargeOf(s: Session, total: number): number | null {
+  const c = s.charge;
+  if (c?.merchant_bears_cost === false) return 0;
+  const share = Number(c?.fees?.amount) / Number(c?.amount);
+  return share >= 0 && share < 1 ? Math.round(share * total) : null;
+}
+
+export type Came = { chat: string | null; twice?: { number: number; total: number; back: boolean } };
 /**
- * Asks Bachs about one payment page, and marks its order paid if Bachs says so. This is the only way an order gets paid with
- * Bachs: a notice, a buyer coming back or a screenshot only makes us ask. Returns the chat that has to hear about it.
+ * Asks Bachs about one payment, and marks its order paid if Bachs says so. This is the only way an order gets paid with
+ * Bachs: a notice or a screenshot only makes us ask. Returns who has to hear about it, or null when nothing came in.
  */
-export async function askBachs(checkoutId: string): Promise<string | null> {
-  const [c] = await run<{ order_id: string; total: number; test: boolean }>(
+export async function askBachs(checkoutId: string): Promise<Came | null> {
+  const [c] = await run<{ order_id: string; way: Way; total: number; number: number; test: boolean }>(
     `update checkouts c set checked_at = now() from orders o where o.id = c.order_id and c.outside_id = $1 and c.paid_at is null
-     returning c.order_id, o.goods_total + o.delivery as total, o.test`, [checkoutId]);
+     returning c.order_id, c.way, o.goods_total + o.delivery as total, o.number, o.test`, [checkoutId]);
   if (!c || !bachsTakes(c)) return null;
   const s = await bachs(`checkout-sessions/${encodeURIComponent(checkoutId)}`);
-  if (!isSettled(s, c.order_id, c.total)) {
+  if (!isSettled(s, referenceOf(c.order_id, c.way), c.total)) {
     if (s.status === 'completed') console.error(`Bachs: ${checkoutId} is completed but does not match its order, so nothing was marked paid`);
     return null;
   }
-  // First the order, then our note of it. If we stop in between, the next look finishes it, and paying twice changes nothing.
-  const chat = await confirmPayment(c.order_id);
-  await run('update checkouts set paid_at = now(), payment_id = $2 where outside_id = $1', [checkoutId, s.charge?.payment_id ?? null]);
-  return chat;
+  const paymentId = s.charge?.payment_id ?? null;
+  const came = await settle(c.order_id, { checkoutId, paymentId, method: s.charge?.payment_method ?? null, charge: chargeOf(s, c.total) });
+  if (!came?.twice) return came && { chat: came.chat };
+  // The account and the page were both paid. The second one goes back by itself; OPay does not allow that, so then the owner is told.
+  let refund: string | null = null;
+  try {
+    if (paymentId) refund = (await bachs<{ refund_id?: string }>('refunds', { charge_id: paymentId, reference: `${referenceOf(c.order_id, c.way)}:twice` }, `twice_${checkoutId}`)).refund_id ?? null;
+  } catch (e) {
+    console.error(e instanceof Error ? e.message : e);
+  }
+  if (refund) await run('update checkouts set refund_id = $2 where outside_id = $1', [checkoutId, refund]);
+  return { chat: came.chat, twice: { number: c.number, total: c.total, back: Boolean(refund) } };
 }
 
 /** Whether a notice really comes from Bachs. `raw` has to be the exact text that was sent. */

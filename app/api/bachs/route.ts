@@ -1,6 +1,6 @@
 import { after } from 'next/server';
-import { answer } from '@/lib/agent/answer';
 import { askBachs, signedByBachs } from '@/lib/bachs';
+import { tellBuyer } from '@/lib/find-payments';
 
 export const maxDuration = 120;
 
@@ -11,8 +11,8 @@ export async function POST(req: Request) {
   const { data } = JSON.parse(raw) as { data?: { checkout_id?: unknown } };
   if (typeof data?.checkout_id !== 'string') return new Response('ok');
   try {
-    const chat = await askBachs(data.checkout_id);
-    if (chat) after(() => answer(chat, { pause: 0 }));
+    const came = await askBachs(data.checkout_id);
+    if (came) after(() => tellBuyer(came, { pause: 0 }));
   } catch (e) {
     // Bachs sends it again when we answer with an error.
     console.error('Bachs:', e instanceof Error ? e.message : e);

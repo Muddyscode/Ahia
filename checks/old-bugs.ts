@@ -15,6 +15,18 @@ const ownerChat = 'lib/owner/chat.ts';
 const ownerPrompt = 'lib/owner/prompt.ts';
 
 export const OLD_BUGS: OldBug[] = [
+  /* ---------- found on the real Bachs sandbox with the real model, 29 December 2026 ---------- */
+  { what: 'takes the house number for how many they want', file: buyer, find: '(l.qty > 1 && !wantsSeveral(v, o)', put: '(l.qty > 99 && !wantsSeveral(v, o)' },
+  { what: 'asks for the money again when they change the size after paying', file: buyer, find: 'const change_size = out.send_payment ? swapped(v, order) : undefined;', put: 'const change_size = out.send_payment ? undefined : swapped(v, order);' },
+  { what: 'charges for pickup when the buyer asked for delivery', file: buyer, find: 'else if (o.area === pickup && !v.talk.some(', put: 'else if (o.area === null && !v.talk.some(' },
+  { what: 'says one total and asks for another', file: buyer, find: 'if (wrong !== undefined) bad.push(', put: 'if (wrong === 1) bad.push(' },
+  { what: 'says that an order is packed when it has only been paid', file: buyer, find: '|once|when|(will|to) (be|get)|go (be|pack|', put: '|once|when|will|go|go (be|pack|' },
+  { what: 'says "one moment" to someone who has just paid', file: buyer, find: '  if (justPaid(v)) return {', put: '  if (!v.talk.length) return {' },
+  { what: 'guesses a size that nobody said', file: buyer, find: "if (size !== 'one' && !sizeKnown(v, item.name, size))", put: "if (size === '' && !sizeKnown(v, item.name, size))" },
+  { what: 'says the goods and the total again above the payment', file: buyer, find: 'if (!bad.length) return saysOnce(v, first);', put: 'if (!bad.length) return first;' },
+  { what: 'loses a corrected address', file: answers, find: 'const fix = out.send_payment ? undefined : corrected(v, o);', put: 'const fix = out.send_payment ? corrected(v, o) : undefined;' },
+  { what: 'keeps the money when someone pays twice', file: 'lib/bachs.ts', find: 'if (paymentId) refund =', put: 'if (!paymentId) refund =' },
+  { what: 'charges the seller a fixed fee, whatever Bachs kept', file: 'lib/payments.ts', find: 'money?.charge ?? null]', put: 'null]' },
   /* ---------- talking to buyers ---------- */
   { what: 'answers an English buyer in Pidgin', file: buyer, find: 'if (!pidgin && (markers(text)', put: 'if (pidgin && (markers(text)' },
   { what: 'one Pidgin word in an English sentence turns the chat to Pidgin', file: buyer, find: '(found === 1 && words <= 4)', put: 'found === 1' },

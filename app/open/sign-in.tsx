@@ -26,7 +26,7 @@ export function SignIn() {
       {sentTo ? (
         <>
           <p className="lead-in">Six numbers for {sentTo}.</p>
-          {testCode && <p className="card">This is a test version, so nothing was sent. Your code is <b>{testCode}</b>.</p>}
+          {testCode && <p className="card">Your code is <b>{testCode}</b>.</p>}
           <label className="field">The code
             <input className="code" autoFocus inputMode="numeric" autoComplete="one-time-code" maxLength={6} value={code} onChange={(e) => setCode(e.target.value)} />
           </label>

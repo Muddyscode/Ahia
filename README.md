@@ -15,7 +15,7 @@ npm run live:owner # the same, for an owner running two shops by message
 npm run build
 ```
 
-Needs Node 22 or newer. No keys or accounts are needed for test mode: it keeps its data in `.data/`, shows sign-in codes on the screen and lets a seller make pretend sales. No real money moves. Delete `.data/` to start again.
+Needs Node 22 or newer. No keys or accounts are needed for test mode: it keeps its data in `.data/`, shows sign-in codes on the screen and lets a seller make sample sales. No real money moves. Delete `.data/` to start again.
 
 To see the admin pages, start it with your own number: `ADMIN_PHONES=+2348035550142 npm run dev`, then sign in at `/open` with that number.
 
@@ -27,7 +27,9 @@ Copy `.env.example` to `.env`, then fill in:
 
 1. `GEMINI_API_KEY`, from [Google AI Studio](https://aistudio.google.com/apikey). Then open More, Try it in the dashboard and play the buyer.
 2. `TELEGRAM_BOT_TOKEN`: write to @BotFather in Telegram, send `/newbot`, and copy the token it gives you. Shops that chose Telegram then open this bot from their shop page. One bot serves every shop, and the link tells it which one.
-3. `BACHS_SECRET_KEY`: a key from the Bachs sandbox, with the permissions View payments and Create & charge. The Pay button then opens a Bachs test page. Without a key it only pretends. Bachs has test cards: 4000 0000 0000 0002 is declined, and any other number works.
+3. `BACHS_SECRET_KEY`: a key from the Bachs sandbox, with the permissions View payments, Create & charge, View refund and Issue refund. The buyer then gets a bank account for that one order in the chat, and a button for card, OPay and every other way your Bachs account has. In the sandbox a transfer is paid by itself after a few seconds, card 4000 0000 0000 0002 is declined, and any other card works. Without a key the Pay button marks the order paid at once.
+
+There is no payment page of our own. `lib/pay-text.ts` writes what the buyer reads, `lib/bachs.ts` talks to Bachs, and an order is paid only when Bachs itself says so. The bank account comes from `POST /v1/checkout-sessions/{id}/confirm`, which works but is not in Bachs' guides; if it ever stops, buyers get the button with transfers in it. `npm run live:pay` plays real sales on the sandbox.
 
 To run your shop from Telegram, open More, Text Ahia and connect your own Telegram.
 

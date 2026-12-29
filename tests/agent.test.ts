@@ -116,7 +116,7 @@ test('two buyers after the last one: one gets it, the other hears that it is gon
   const s = await shop(1);
   const { answer } = await agent();
   const { run } = await db();
-  for (const p of [3, 4]) { await write(p, `/start ${s.slug}`); await write(p, 'I want it'); }
+  for (const p of [3, 4]) { await write(p, `/start ${s.slug}`); await write(p, 'I want the 43'); }
   const [a, b] = [await chatOf(s, 3), await chatOf(s, 4)];
   const both = [a, b].map(() => {
     const seen: string[] = [];
@@ -124,7 +124,7 @@ test('two buyers after the last one: one gets it, the other hears that it is gon
   });
   await Promise.all([answer(a.id, both[0]), answer(b.id, both[1])]);
   assert.equal((await run('select 1 from orders where shop_id = $1', [s.id])).length, 1);
-  assert.deepEqual(texts().map((t) => t.text).sort(), ['43 just finished, sorry.', 'Here you go.']);
+  assert.deepEqual(texts().map((t) => t.text.split('\n')[0]).sort(), ['43 just finished, sorry.', 'Here you go.']);
   assert.equal(await s.left(), 0);
 });
 
@@ -135,6 +135,7 @@ test('unpaid goods go back after half an hour, and late money never sells what i
   const { confirmPayment } = await pay();
   const { releaseUnpaid } = await import('../lib/shop-data');
   await write(5, `/start ${s.slug}`);
+  await write(5, 'size 43 please');
   const chat = await chatOf(s, 5);
   const buy = model({ reply: 'Here.', order: order(s), send_payment: true });
   await answer(chat.id, buy);
@@ -368,7 +369,7 @@ test('someone who changes their mind pays for what they want now, not for the ol
   const [c] = await run<{ id: string }>(`insert into chats (shop_id, app, app_user) values ($1, 'try', 'swap') returning id`, [s.id]);
   const hear = (body: string) => run(`insert into messages (chat_id, who, body) values ($1, 'buyer', $2)`, [c.id, body]);
   const orders = () => run<{ status: string; goods_total: number }>('select status, goods_total from orders where chat_id = $1 order by created_at', [c.id]);
-  await hear('the sneakers, 5 Allen Avenue, 08030001111');
+  await hear('the sneakers in 43, 5 Allen Avenue, 08030001111');
   await answer(c.id, model({ reply: '₦22,500 delivered.', send_payment: true, order: order(s) }));
   assert.equal(await s.left(), 1);
   await hear('do you wrap them');
@@ -445,7 +446,7 @@ test('"Shall we send payment?" with a full order sends it', async () => {
   const order = { items: [{ id: '12345678', option: 'one', qty: 1, unit_price: 330000 }], area: 'Yaba, Surulere', address: '3 Herbert Macaulay', phone: '08099998888' };
   const out = sendsIt(v, { reply: 'That is 332,000 in total. Shall we send payment?', order });
   assert.deepEqual([out.reply, out.send_payment], ['That is 332,000 in total.', true]);
-  assert.equal(sendsIt(v, { reply: 'Got it. Shall we send payment?', order }).reply, 'Got it. That is ₦332,000 in total.');
+  assert.equal(sendsIt(v, { reply: 'Got it. Shall we send payment?', order }).reply, 'Got it.', 'the total stands under the message');
   v.draft = order;
   assert.equal(sendsIt(v, { reply: 'Shall we send payment?', order: { items: order.items } }).send_payment, true, 'what was known before still counts');
   v.draft = null;
@@ -520,4 +521,87 @@ test('the instructions still say what past chats taught us', async () => {
     [/never put goods from a paid order/i, 'it charged twice for the same goods'],
     [/one figure for everything/i, 'it split off the delivery'],
   ] as const) assert.match(prompt, taught, why);
+});
+
+test('a size is never guessed, never asked for twice, and can change until the order is packed', async () => {
+  const { check } = await import('../lib/agent/rules');
+  const v = await view('I want the iPhone, 3 Herbert Macaulay, 0804308543');
+  v.items[0].sizes = ['43', '44', 'L', '128GB'].map((size) => ({ size, left: 2 }));
+  const out = (option: string) => ({ reply: 'All set.', send_payment: true, order: { items: [{ id: '12345678', option, qty: 1, unit_price: 330000 }], area: 'Yaba, Surulere', address: '3 Herbert Macaulay', phone: '08099998888' } });
+  assert.match(check(v, out('43'))[0], /nobody has said size 43/, 'a phone number is not a size');
+  for (const [said, size] of [['size43 abeg', '43'], ['the large one', 'L'], ['128 gb', '128GB']]) {
+    v.talk[0].body = said;
+    assert.deepEqual(check(v, out(size)), [], said);
+  }
+  assert.match(check(v, out('44'))[0], /nobody has said size 44/);
+
+  v.orders = [{ number: 4, status: 'paid', total: 332000, area: 'Yaba, Surulere', lines: [{ name: v.items[0].name, size: '43', quantity: 1 }] }];
+  const to = (size: string) => check(v, { reply: 'Done, 44 it is.', change_size: { order: 4, id: '12345678', from: '43', to: size } });
+  assert.deepEqual(to('44'), []);
+  const { tidy } = await import('../lib/agent/rules');
+  v.talk[0].body = 'ah sorry, make it 44';
+  const swap = tidy(v, out('44'));
+  assert.deepEqual([swap.send_payment, swap.change_size], [false, { order: 4, id: '12345678', from: '43', to: '44' }], 'they are not asked for the money again');
+  v.talk[0].body = 'add a 44 too';
+  assert.equal(tidy(v, out('44')).send_payment, true);
+  assert.match(to('45')[0], /comes in: 43, 44/);
+  v.items[0].sizes[1].left = 0;
+  assert.match(to('44')[0], /only 0 left/);
+  v.items[0].sizes[1].left = 2;
+  v.orders[0].status = 'packed';
+  assert.match(to('44')[0], /packed already/);
+});
+
+test('what stands under the message is not said again, and a wrong total or a pickup nobody asked for never goes out', async () => {
+  const { check, saysOnce } = await import('../lib/agent/rules');
+  const v = await view('the iPhone, deliver to 3 Herbert Macaulay Yaba, 08099998888');
+  const order = { items: [{ id: '12345678', option: 'one', qty: 1, unit_price: 330000 }], area: 'Yaba, Surulere', address: '3 Herbert Macaulay', phone: '08099998888' };
+  const say = (reply: string) => ({ reply, send_payment: true, order });
+  assert.equal(saysOnce(v, say('Great choice! The total with delivery is 332,000.')).reply, 'Great choice!');
+  assert.equal(saysOnce(v, say('That is ₦332k in all.')).reply, 'All set.');
+  assert.equal(saysOnce(v, say('Yes, it comes with a charger. Total is ₦332,000.')).reply, 'Yes, it comes with a charger.');
+  const { think } = await import('../lib/agent/rules');
+  assert.equal((await think(v, 'x', async () => say('Great choice! The total with delivery is 332,000.'))).reply, 'Great choice!');
+  assert.match(check(v, say('Total is 335,000.'))[0], /you say ₦335,000, but this order comes to ₦332,000/);
+  assert.deepEqual(check(v, say('₦330,000 for the phone, and I will send it to 08099998888.')), []);
+  assert.match(check(v, say('₦330,000 total, delivered to Yaba.'))[0], /you say ₦330,000/);
+  const three = { ...say('All set.'), order: { ...order, items: [{ ...order.items[0], qty: 3 }] } };
+  v.items[0].sizes[0].left = 5;
+  const { tidy } = await import('../lib/agent/rules');
+  assert.equal(tidy(v, three).order!.items![0].qty, 1, 'the 3 is in the address');
+  assert.equal((await think(v, 'x', async () => say('Got it. Total is 335,000.'))).reply, 'Got it.', 'wrong twice, but the buyer is not left waiting');
+  v.talk[0].body = 'the iPhone, 3 of them, deliver to 3 Herbert Macaulay Yaba, 08099998888';
+  assert.equal(tidy(v, three).order!.items![0].qty, 3);
+  v.talk[0].body = 'the iPhone, deliver to 3 Herbert Macaulay Yaba, 08099998888';
+  v.shop.pickup = true;
+  v.shop.place = 'Yaba';
+  const pickup = { ...say('All set.'), order: { ...order, area: 'Pickup at Yaba' } };
+  assert.match(check(v, pickup)[0], /has not said that they will pick it up/);
+  v.talk[0].body = 'I will come and pick the iPhone, 08099998888';
+  assert.deepEqual(check(v, pickup), []);
+  v.orders = [{ number: 4, status: 'paid', total: 332000, area: 'Yaba', lines: [] }];
+  assert.match(check(v, { reply: 'Payment confirmed! Your order is packed and ready to go.' })[0], /no order of theirs is packed/);
+  assert.match(check(v, { reply: 'Payment confirmed, your order is packed and will arrive tomorrow.' })[0], /no order of theirs is packed/);
+  for (const fine of ['Payment confirmed, we go pack am now now.', 'Payment confirmed. It will be packed today.']) assert.deepEqual(check(v, { reply: fine }), []);
+});
+
+test('a new address or phone number changes the order they have, without a new payment', async () => {
+  const s = await shop(2);
+  const { run } = await db();
+  const { answer } = await agent();
+  const [c] = await run<{ id: string }>(`insert into chats (shop_id, app, app_user) values ($1, 'try', 'moves') returning id`, [s.id]);
+  const hear = (body: string) => run(`insert into messages (chat_id, who, body) values ($1, 'buyer', $2)`, [c.id, body]);
+  await hear('the sneakers in 43, 5 Allen Avenue, 08030001111');
+  await answer(c.id, model({ reply: 'All set.', send_payment: true, order: order(s) }));
+  await hear('sorry, number 15 Allen Avenue');
+  await answer(c.id, model({ reply: 'Done, 15 Allen Avenue.', send_payment: true, order: { ...order(s), address: '15 Allen Avenue' } }));
+  assert.deepEqual(await run('select address, status from orders where chat_id = $1', [c.id]), [{ address: '15 Allen Avenue', status: 'waiting' }]);
+});
+
+test('someone who has just paid always hears that it came in, even when the model gets it wrong twice', async () => {
+  const { think } = await import('../lib/agent/rules');
+  const v = await view('ok');
+  v.orders = [{ number: 4, status: 'paid', total: 332000, area: 'Yaba', lines: [] }];
+  v.talk.push({ who: 'event', body: 'Bachs confirmed ₦332,000 for order 4.', shown: [] });
+  assert.match((await think(v, 'x', async () => ({ reply: 'Shall we proceed?' }))).reply, /^We have your payment, thank you!/);
 });

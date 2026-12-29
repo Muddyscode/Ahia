@@ -1,8 +1,8 @@
 import 'server-only';
-import { BACHS_ON, bachsTakes, payAt } from './bachs';
 import { run } from './db';
-import { SITE_PUBLIC, SITE_URL, TEST_MODE } from './env';
-import { naira } from './money';
+import { TEST_MODE } from './env';
+import { otherWays, payText } from './pay-text';
+import type { Payment } from './send';
 
 const BASE = process.env.TELEGRAM_API ?? 'https://api.telegram.org';
 type Result<T> = { ok: boolean; result: T; description?: string; parameters?: { retry_after?: number } };
@@ -39,7 +39,7 @@ export function botName(): Promise<string | null> {
   return (shared.ahiaBot ??= telegram<{ username: string }>('getMe', {}).then((me) => me.username, () => { shared.ahiaBot = undefined; return null; }));
 }
 
-export async function sendTelegram(m: { body: string; order_id: string | null; shown: string[]; app_user: string; shop_id: string; shop: string }) {
+export async function sendTelegram(m: { body: string; order_id: string | null; shown: string[]; app_user: string; shop_id: string; shop: string }, payment: Payment | null) {
   for (const id of m.shown) {
     const [p] = await run<{ bytes: Uint8Array<ArrayBuffer>; name: string }>('select p.bytes, i.name from photos p join items i on i.id = p.item_id where i.id = $1', [id]);
     if (!p) continue;
@@ -52,11 +52,14 @@ export async function sendTelegram(m: { body: string; order_id: string | null; s
   // One bot serves every shop. If the buyer is with another shop now, say who is writing.
   const [person] = await run<{ shop_id: string }>('select shop_id from telegram_people where person = $1', [m.app_user]);
   const text = person && person.shop_id !== m.shop_id ? `${m.shop}: ${m.body}` : m.body;
-  const [order] = m.order_id ? await run<{ total: number; test: boolean }>(`select goods_total + delivery as total, test from orders where id = $1 and status = 'waiting'`, [m.order_id]) : [];
-  // Telegram refuses a button that leads to a laptop, so from there it leads straight to Bachs.
-  const page = order && !SITE_PUBLIC && bachsTakes(order) ? await payAt(m.order_id!) : null;
-  const button = order && (page ? { text: `Pay ${naira(order.total)}`, url: page } : order.test && TEST_MODE && !BACHS_ON
-    ? { text: `Pay ${naira(order.total)} (pretend)`, callback_data: `pay:${m.order_id}` }
-    : { text: `Pay ${naira(order.total)}`, url: `${SITE_URL}/pay/${m.order_id}` });
-  await telegram('sendMessage', { chat_id: m.app_user, text, ...(button && { reply_markup: { inline_keyboard: [[button]] } }) });
+  if (!payment) return void (await telegram('sendMessage', { chat_id: m.app_user, text }));
+  const { order, ways, id } = payment;
+  if (!ways && !(TEST_MODE && order.test)) throw new Error('There is no way to pay for this order');
+  const buttons = [
+    ...(ways?.bank ? [{ text: 'Copy the account number', copy_text: { text: ways.bank.account_number } }] : []),
+    // Opens on top of the chat, so closing it brings the buyer back to where they were.
+    ...(ways?.url ? [{ text: otherWays(ways.bank, order.total), web_app: { url: ways.url } }] : []),
+    ...(ways ? [] : [{ text: otherWays(null, order.total), callback_data: `pay:${id}` }]),
+  ];
+  await telegram('sendMessage', { chat_id: m.app_user, text: `${text}\n\n${payText(order, ways?.bank ?? null)}`, reply_markup: { inline_keyboard: buttons.map((b) => [b]) } });
 }

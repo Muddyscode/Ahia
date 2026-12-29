@@ -13,26 +13,36 @@ process.env.BACHS_SECRET_KEY = 'sk_sandbox_fake';
 process.env.BACHS_WEBHOOK_SECRET = 'whsec_fake';
 process.env.TELEGRAM_BOT_TOKEN = 'fake';
 
-/** Stands in for Bachs and Telegram. Follows docs.bachs.io, read 2026-12-29. */
+/** Stands in for Bachs and Telegram. Bachs' answers are copied from its sandbox, 2026-12-29. */
 type Page = Record<string, unknown> & { checkout_id: string };
 const pages = new Map<string, Page>();
 const made: { body: Record<string, unknown>; key: string }[] = [];
-const said: { text: string; reply_markup?: { inline_keyboard: { url?: string; text: string }[][] } }[] = [];
+const sentBack: Record<string, unknown>[] = [];
+type Button = { text: string; web_app?: { url: string }; copy_text?: { text: string } };
+const said: { text: string; reply_markup?: { inline_keyboard: Button[][] } }[] = [];
 let down = false;
+let noAccounts = false;
 const fake = createServer((req, res) => {
   let raw = '';
+  const say = (status: number, body: object) => { res.statusCode = status; res.end(JSON.stringify(body)); };
   req.on('data', (b) => (raw += b)).on('end', () => {
-    if (req.url!.startsWith('/bot')) { said.push(JSON.parse(raw)); return res.end('{"ok":true,"result":{}}'); }
-    if (down) { res.statusCode = 503; return res.end('{"detail":"down","error_code":"SERVICE_UNAVAILABLE"}'); }
-    if (req.method === 'GET') return res.end(JSON.stringify(pages.get(req.url!.split('/').at(-1)!) ?? {}));
+    if (req.url!.startsWith('/bot')) { said.push(JSON.parse(raw)); return say(200, { ok: true, result: {} }); }
+    if (down) return say(503, { detail: 'down', error_code: 'SERVICE_UNAVAILABLE' });
+    if (req.url === '/v1/payment-methods') return say(200, { payment_methods: ['CRYPTO', 'NGN_BANK_TRANSFER', 'NGN_CARD', 'NGN_OPAY', 'SOMETHING_NEW'].map((id) => ({ id })) });
+    if (req.method === 'GET') return say(200, pages.get(decodeURIComponent(req.url!.split('/').at(-1)!)) ?? {});
     const body = JSON.parse(raw) as Record<string, unknown>;
-    const key = String(req.headers['idempotency-key']);
-    made.push({ body, key });
-    const id = `chk_${key.slice(6)}`;
+    if (req.url === '/v1/refunds') {
+      if (body.charge_id === 'pay_opay') return say(400, { detail: 'Refunds are not supported for this charge', error_code: 'BAD_REQUEST' });
+      sentBack.push(body);
+      return say(201, { refund_id: 'rfnd_1', status: 'processing' });
+    }
+    if (req.url!.endsWith('/confirm')) return noAccounts ? say(400, { detail: 'no', error_code: 'BAD_REQUEST' })
+      : say(201, { status: 'requires_action', next_step: { type: 'display_instructions', bank_account: { account_name: 'Ahia', account_number: '3822402160', bank_name: 'Test Bank' } } });
+    made.push({ body, key: String(req.headers['idempotency-key']) });
+    const id = `chk_${body.reference as string}`;
     const { amount, currency } = body.pricing as { amount: string; currency: string };
     pages.set(id, { checkout_id: id, status: 'open', payment_status: null, amount, currency, reference: body.reference, charge: null });
-    res.statusCode = 201;
-    res.end(JSON.stringify({ checkout_id: id, checkout_url: `https://checkout.bachs.io/${id}`, status: 'open' }));
+    say(201, { checkout_id: id, checkout_url: body.ui_mode === 'custom' ? null : `https://checkout.bachs.io/${id}`, status: 'open' });
   });
 });
 before(async () => {
@@ -53,30 +63,107 @@ async function order({ test = true, left = 1 } = {}) {
   const [c] = await run<{ id: string }>(`insert into chats (shop_id, app, app_user) values ($1, 'tg', $2) returning id`, [s.id, me]);
   const id = await all((q) => openOrder(q, { shopId: s.id, chatId: c.id, buyer: 'Bisi', phone: '', area: 'Yaba', address: '', courier: '', delivery: 2500, gift: false, note: '', lines: [{ itemId: i.id, size: '43', quantity: 1, price: 20000 }], test }));
   return {
-    id, chat: c.id, page: `chk_${id}`, item: i.id,
+    id, chat: c.id, page: `chk_${id}`, account: `chk_${id}:transfer`, item: i.id,
     status: async () => (await run<{ status: string }>('select status from orders where id = $1', [id]))[0].status,
     events: async () => (await run(`select 1 from messages where chat_id = $1 and who = 'event'`, [c.id])).length,
   };
 }
 const paid = (page: string, change: object = {}) => pages.set(page, { ...pages.get(page)!, status: 'completed', payment_status: 'succeeded', charge: { payment_id: 'pay_1', status: 'succeeded' }, ...change });
 
-test('one payment page for one order, in naira, for the whole price', async () => {
-  const { payAt } = await load();
+test('an order gets one bank account and one page, both for the whole price in naira', async () => {
+  const { waysToPay } = await load();
   const o = await order();
-  const [a, b] = [await payAt(o.id), await payAt(o.id)];
-  assert.equal(a, `https://checkout.bachs.io/${o.page}`);
-  assert.equal(b, a);
-  const mine = made.filter((m) => m.body.reference === o.id);
-  assert.equal(mine.length, 1);
-  assert.deepEqual(mine[0].body.pricing, { currency: 'NGN', amount: '22500.00' });
-  assert.equal(mine[0].body.expires_in_minutes, 30);
-  assert.equal(mine[0].body.success_url, undefined, 'Bachs refuses the address of a laptop');
+  const ways = await waysToPay(o.id);
+  assert.deepEqual(ways, { bank: { bank_name: 'Test Bank', account_number: '3822402160', account_name: 'Ahia' }, url: `https://checkout.bachs.io/${o.page}` });
+  assert.deepEqual(await waysToPay(o.id), ways);
+  const mine = made.filter((m) => String(m.body.reference).startsWith(o.id));
+  assert.equal(mine.length, 2);
+  for (const m of mine) {
+    assert.deepEqual(m.body.pricing, { currency: 'NGN', amount: '22500.00' });
+    assert.equal(m.body.expires_in_minutes, 30);
+    assert.ok((m.body.customer as { email: string }).email, 'or Bachs asks the buyer for one');
+  }
+  assert.deepEqual(mine.find((m) => m.body.reference === o.id)!.body.payment_method_types, ['CRYPTO', 'NGN_CARD', 'NGN_OPAY', 'SOMETHING_NEW'], 'all that Bachs has, without the transfer that is in the chat');
+});
+
+test('without a bank account, the page takes transfers too', async () => {
+  const { waysToPay } = await load();
+  const o = await order();
+  noAccounts = true;
+  const ways = await waysToPay(o.id);
+  noAccounts = false;
+  assert.deepEqual(ways, { bank: null, url: `https://checkout.bachs.io/${o.page}` });
+  assert.equal(made.find((m) => m.body.reference === o.id)!.body.payment_method_types, undefined);
+});
+
+test('whatever they pay with, the seller is charged what Bachs really kept', async () => {
+  const { waysToPay, askBachs, run } = await load();
+  const o = await order();
+  await waysToPay(o.id);
+  paid(o.page, { charge: { payment_id: 'pay_1', status: 'succeeded', payment_method: 'CRYPTO', currency: 'BNB_BEP20', amount: '0.03387425', fees: { amount: '0.00050811', currency: 'BNB_BEP20' }, merchant_bears_cost: true } });
+  assert.deepEqual(await askBachs(o.page), { chat: o.chat });
+  assert.deepEqual(await run('select payment_charge from orders where id = $1', [o.id]), [{ payment_charge: 337 }]);
+});
+
+test('money that comes in twice for one order goes back', async () => {
+  const { waysToPay, findPayments, run } = await load();
+  const both = async (second: string) => {
+    const o = await order();
+    await waysToPay(o.id);
+    const ask = { pause: 0, ask: async () => ({ reply: 'Your payment is confirmed, thank you.' }) };
+    paid(o.account);
+    await run(`update checkouts set checked_at = now() - interval '1 hour' where order_id = $1`, [o.id]);
+    await findPayments(ask);
+    assert.equal(await o.status(), 'paid');
+    paid(o.page, { charge: { payment_id: second, status: 'succeeded' } });
+    await run(`update checkouts set checked_at = now() - interval '1 hour' where order_id = $1`, [o.id]);
+    await findPayments(ask);
+    await findPayments(ask);
+    assert.equal(await o.events(), 1, 'the sale is not announced again');
+    return said.at(-1)!.text;
+  };
+  const before = sentBack.length;
+  assert.match(await both('pay_card'), /We are sending that back to you now/);
+  assert.equal(sentBack.length, before + 1);
+  // OPay cannot be sent back by Bachs, so nobody may say that it is on its way.
+  assert.match(await both('pay_opay'), /We will send that back to you/);
+  assert.equal(sentBack.length, before + 1);
+  assert.equal((await run('select 1 from checkouts where twice and refund_id is null')).length, 1, 'the owner has to do it');
+});
+
+test('money sent to the account of the wrong size pays for the size they changed to', async () => {
+  const { waysToPay, askBachs, openOrder, all, run } = await load();
+  const o = await order({ left: 2 });
+  await waysToPay(o.id);
+  const { releaseUnpaid } = await import('../lib/shop-data');
+  await run(`insert into stock values ($1, '44', 1, 2)`, [o.item]);
+  const [s] = await run<{ shop_id: string }>('select shop_id from orders where id = $1', [o.id]);
+  await releaseUnpaid(run, o.chat);
+  const now = await all((q) => openOrder(q, { shopId: s.shop_id, chatId: o.chat, buyer: 'Bisi', phone: '', area: 'Yaba', address: '', courier: '', delivery: 2500, gift: false, note: '', lines: [{ itemId: o.item, size: '44', quantity: 1, price: 20000 }], test: true }));
+  paid(o.account);
+  await askBachs(o.account);
+  assert.equal(await o.status(), 'cancelled');
+  assert.deepEqual(await run('select status from orders where id = $1', [now]), [{ status: 'paid' }]);
+});
+
+test('a paid order takes another size until it is packed', async () => {
+  const { changeSize, all, confirmPayment, run } = await load();
+  const o = await order();
+  await run(`insert into stock values ($1, '44', 1, 1)`, [o.item]);
+  await confirmPayment(o.id);
+  const [{ number }] = await run<{ number: number }>('select number from orders where id = $1', [o.id]);
+  const to44 = () => all((q) => changeSize(q, o.chat, number, { itemId: o.item, from: '43', to: '44' }));
+  await to44();
+  assert.deepEqual(await run('select size from order_lines where order_id = $1', [o.id]), [{ size: '44' }]);
+  assert.deepEqual(await run('select size, left_count from stock where item_id = $1 order by size', [o.item]), [{ size: '43', left_count: 1 }, { size: '44', left_count: 0 }]);
+  await run(`update orders set status = 'packed' where id = $1`, [o.id]);
+  await assert.rejects(all((q) => changeSize(q, o.chat, number, { itemId: o.item, from: '44', to: '43' })));
 });
 
 test('an order is paid only when Bachs says that all of it came in, and only once', async () => {
-  const { payAt, askBachs } = await load();
+  const { waysToPay, askBachs } = await load();
   const o = await order();
-  await payAt(o.id);
+  await waysToPay(o.id);
   assert.equal(await askBachs(o.page), null);
   for (const wrong of [{ amount: '2250.00' }, { currency: 'USD' }, { reference: 'another order' }, { payment_status: 'processing' }, { status: 'open' }, { charge: { status: 'underpaid' } }, { charge: null }]) {
     paid(o.page, { amount: '22500.00', currency: 'NGN', reference: o.id, ...wrong });
@@ -84,16 +171,16 @@ test('an order is paid only when Bachs says that all of it came in, and only onc
     assert.equal(await o.status(), 'waiting', JSON.stringify(wrong));
   }
   paid(o.page, { amount: '22500.00', currency: 'NGN', reference: o.id });
-  assert.equal(await askBachs(o.page), o.chat);
+  assert.deepEqual(await askBachs(o.page), { chat: o.chat });
   assert.equal(await o.status(), 'paid');
   assert.equal(await askBachs(o.page), null, 'the same notice twice');
   assert.equal(await o.events(), 1);
 });
 
 test('test money never pays for a real order', async () => {
-  const { payAt, askBachs, run } = await load();
+  const { waysToPay, askBachs, run } = await load();
   const o = await order({ test: false });
-  assert.equal(await payAt(o.id), null);
+  assert.equal(await waysToPay(o.id), null);
   await run(`insert into checkouts (order_id, minutes, outside_id, url) values ($1, 30, $2, 'x')`, [o.id, o.page]);
   pages.set(o.page, { checkout_id: o.page, amount: '22500.00', currency: 'NGN', reference: o.id });
   paid(o.page);
@@ -102,10 +189,10 @@ test('test money never pays for a real order', async () => {
 });
 
 test('a notice counts only with the right signature, and then Bachs is asked', async () => {
-  const { payAt } = await load();
+  const { waysToPay } = await load();
   const { POST } = await import('../app/api/bachs/route');
   const o = await order();
-  await payAt(o.id);
+  await waysToPay(o.id);
   const raw = JSON.stringify({ id: 'evt_1', type: 'collection.succeeded', data: { checkout_id: o.page, status: 'SUCCEEDED', amount: '22500.00' } });
   const send = (secret: string, at = Math.floor(Date.now() / 1000), body = raw, extra = '') => POST(new Request('http://x/api/bachs', {
     method: 'POST', body, headers: { 'x-bachs-signature-v2': `t=${at},${extra}v1=${createHmac('sha256', secret).update(`${at}.${raw}`).digest('hex')}` },
@@ -122,11 +209,11 @@ test('a notice counts only with the right signature, and then Bachs is asked', a
 });
 
 test('a payment is found when no notice comes, even after the order closed', async () => {
-  const { payAt, findPayments, run } = await load();
+  const { waysToPay, findPayments, run } = await load();
   const o = await order();
   const gone = await order();
-  await payAt(o.id);
-  await payAt(gone.id);
+  await waysToPay(o.id);
+  await waysToPay(gone.id);
   await run(`update orders set hold_until = now() - interval '1 minute' where id = any($1::uuid[])`, [[o.id, gone.id]]);
   const { releaseUnpaid } = await import('../lib/shop-data');
   await releaseUnpaid();
@@ -135,20 +222,26 @@ test('a payment is found when no notice comes, even after the order closed', asy
   await run('update stock set left_count = 0 where item_id = $1', [gone.item]);
   paid(o.page);
   paid(gone.page);
-  await run(`update checkouts set checked_at = now() - interval '1 hour'`);
+  await run(`update checkouts set checked_at = now() - interval '1 hour' where order_id = any($1::uuid[])`, [[o.id, gone.id]]);
   const prompts: string[] = [];
   await findPayments({ pause: 0, ask: async (p) => { prompts.push(p); return { reply: 'Your payment is confirmed, thank you.' }; } });
   assert.equal(await o.status(), 'paid');
   assert.equal(await gone.status(), 'refund_asked');
   assert.equal(prompts.length, 2, 'both buyers hear it');
-  assert.equal(await payAt(o.id), null, 'nothing to pay any more');
+  assert.equal(await waysToPay(o.id), null, 'nothing to pay any more');
 });
 
-test('from a laptop, the Pay button in Telegram opens Bachs', async () => {
+test('a buyer on Telegram can pay without leaving the chat, and sees the order once', async () => {
   const { run } = await load();
   const { deliver } = await import('../lib/send');
   const o = await order();
-  const [m] = await run<{ id: string }>(`insert into messages (chat_id, who, body, order_id) values ($1, 'agent', '₦22,500 delivered.', $2) returning id::text`, [o.chat, o.id]);
+  const [m] = await run<{ id: string }>(`insert into messages (chat_id, who, body, order_id) values ($1, 'agent', 'All set.', $2) returning id::text`, [o.chat, o.id]);
   assert.equal(await deliver(m.id), true);
-  assert.deepEqual(said.at(-1)!.reply_markup!.inline_keyboard[0][0], { text: 'Pay ₦22,500', url: `https://checkout.bachs.io/${o.page}` });
+  const { text, reply_markup } = said.at(-1)!;
+  assert.match(text, /^All set\.\n\nWhite sneakers, size 43\nTo Yaba\.\n\nTransfer ₦22,500 to\nTest Bank\n3822402160\nAhia\n\nThis account is only for this order, until \d+:\d\d [ap]m\./);
+  assert.equal(text.match(/₦22,500/g)!.length, 1);
+  assert.deepEqual(reply_markup!.inline_keyboard, [
+    [{ text: 'Copy the account number', copy_text: { text: '3822402160' } }],
+    [{ text: 'Card, OPay or another way', web_app: { url: `https://checkout.bachs.io/${o.page}` } }],
+  ]);
 });

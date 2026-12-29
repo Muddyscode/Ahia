@@ -8,6 +8,7 @@ import type { Answer } from '@/components/ui/form';
 import { answer, passOn, tellWaiting } from '@/lib/agent/answer';
 import { AGENT_ON } from '@/lib/agent/gemini';
 import { signOut } from '@/lib/auth';
+import { bachsTakes } from '@/lib/bachs';
 import { run } from '@/lib/db';
 import { TEST_MODE } from '@/lib/env';
 import { readItem, saveItem } from '@/lib/items';
@@ -16,6 +17,7 @@ import { myShop, SHOP_COOKIE, shopsOf } from '@/lib/my-shop';
 import { keepOrder, refundOrder, sendOn } from '@/lib/order-moves';
 import { answerOwner, newLink, openChat } from '@/lib/owner/chat';
 import { REPORT_HOURS } from '@/lib/owner/rules';
+import { confirmPayment } from '@/lib/payments';
 import { readPhone } from '@/lib/phone';
 import { CAN_SEND, deliver } from '@/lib/send';
 import { areasOf, itemsOf, messagesOf, moveOrder, recordPaidSale, releaseUnpaid } from '@/lib/shop-data';
@@ -48,7 +50,7 @@ export async function decideRefund(_: Answer, d: FormData): Promise<Answer> {
   if (refund) {
     // Sending real money back goes through Bachs, which is not connected yet.
     const [order] = await run<{ test: boolean }>('select test from orders where id = $1 and shop_id = $2', [id(d), shop.id]);
-    if (!order?.test) return { error: 'Real refunds are not switched on yet.' };
+    if (!order?.test) return { error: 'Refunds are not switched on yet.' };
   }
   const tell = refund ? await refundOrder(shop.id, id(d)) : await keepOrder(shop.id, id(d));
   if (tell) after(tell);
@@ -235,6 +237,17 @@ export async function practiseAgain() {
   fresh();
 }
 
+/** Stands in for Bachs in the practice chat when Bachs does not take the payment: with no key, or on a live site, where practice must cost nothing. */
+export async function payPractice(_: Answer, d: FormData): Promise<Answer> {
+  const shop = await myShop();
+  const [order] = await run<{ id: string; test: boolean }>(
+    `select o.id, o.test from orders o join chats c on c.id = o.chat_id where o.id = $1 and o.shop_id = $2 and o.test and c.app = 'try' and o.status = 'waiting' and o.hold_until > now()`, [id(d), shop.id]);
+  if (!order || bachsTakes(order)) return { error: 'This payment has closed. Ask for a new one in the chat.' };
+  const chat = await confirmPayment(order.id);
+  if (chat) await answer(chat, { pause: 0 });
+  fresh();
+}
+
 /* ---------- running the shop by message ---------- */
 export async function textAhia(_: Answer, d: FormData): Promise<Answer> {
   const shop = await myShop();
@@ -270,7 +283,7 @@ export async function saveReportHour(_: Answer, d: FormData): Promise<Answer> {
 /* ---------- pretend sales, in test mode only ---------- */
 const BUYERS = ['Bisi Adeyemi', 'Chidi Okafor', 'Halima Bello', 'Femi Ojo', 'Ngozi Eze', 'Tunde Alabi', 'Amaka Obi'];
 export async function pretendSale(_: Answer): Promise<Answer> {
-  if (!TEST_MODE) return { error: 'Pretend sales are for test shops only.' };
+  if (!TEST_MODE) return { error: 'This is not switched on for your shop.' };
   const shop = await myShop();
   if (shop.stopped_at) return { error: 'Ahia has stopped sales in this shop.' };
   if (shop.paused_at) return { error: 'Your shop is paused, so nobody can buy.' };
@@ -293,7 +306,7 @@ export async function pretendSale(_: Answer): Promise<Answer> {
       ['agent', `Yes, we have it. ${naira(i.price)}. Where should we bring it?`],
       ['buyer', bargained ? `${place}. Can you do something for me?` : place],
       ['agent', `${naira(total)} for everything${area ? ', delivery inside' : ', and you can pick it up at the shop'}.`],
-      ['event', `Pretend payment of ${naira(total)} confirmed`],
+      ['event', `Payment of ${naira(total)} confirmed`],
       ['agent', 'We have your payment, thank you! We are getting it ready now.'],
     ],
   );

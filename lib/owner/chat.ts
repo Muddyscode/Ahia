@@ -181,7 +181,7 @@ async function apply(q: Run, v: OwnerView, c: Change): Promise<{ line: string; l
     case 'refund': {
       const later = await refundOrder(shop.id, order!.id, (c.text ?? '').slice(0, 300), q);
       if (!later) throw new Error('The order moved in the meantime');
-      return { line: `${naira(totalOf(order!))} goes back to ${who(order!)} for order ${order!.number}. This is a test, so no real money moves.`, later };
+      return { line: `${naira(totalOf(order!))} goes back to ${who(order!)} for order ${order!.number}.`, later };
     }
   }
 }

@@ -36,8 +36,8 @@ export default async function TodayPage({ searchParams }: { searchParams: Promis
       {!shop.stopped_at && shop.paused_at && <section className="card deep"><b>Your shop is closed.</b> Nobody can buy until you <Link href="/dashboard/settings"><b>open it again</b></Link>.</section>}
       {TEST_MODE && (
         <section className="card test-note">
-          <div className="grow"><b>This is a test shop.</b> Make a pretend sale to see what happens. No real money moves.</div>
-          <Form action={pretendSale}><button className="btn">Make a pretend sale</button></Form>
+          <div className="grow"><b>See Ahia make a sale.</b> We send a buyer to your shop, and you watch the order come in.</div>
+          <Form action={pretendSale}><button className="btn">Send me a buyer</button></Form>
         </section>
       )}
       <div className="cols even">

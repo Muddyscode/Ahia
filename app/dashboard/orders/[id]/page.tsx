@@ -5,6 +5,7 @@ import { DashPage } from '@/components/dash/page';
 import { orderTotal, sizeText, StatusTag, Steps, Thumb } from '@/components/dash/parts';
 import { Form } from '@/components/ui/form';
 import { naira } from '@/lib/money';
+import { paidBy } from '@/lib/pay-text';
 import { myShop } from '@/lib/my-shop';
 import type { OrderStatus } from '@/lib/orders';
 import { messagesOf, ordersOf } from '@/lib/shop-data';
@@ -21,6 +22,8 @@ export default async function OrderPage({ params }: { params: Promise<{ id: stri
   const talk = order.chat_id ? (await messagesOf(shop.id, order.chat_id)).slice(-6) : [];
   const at = PATH.findIndex(([s]) => s === order.status);
   const next = BUTTON[order.status];
+
+  const how = paidBy(order.method);
 
   return (
     <DashPage title={`${order.buyer.split(' ')[0]}’s order`} sub={`Order ${order.number}, ${order.area === 'Pickup' ? 'to pick up' : `going to ${order.area}`}.`}>
@@ -52,7 +55,8 @@ export default async function OrderPage({ params }: { params: Promise<{ id: stri
           <section className="card">
             <div className="between"><h2>Payment</h2><StatusTag status={order.status} /></div>
             <div className="sum">{naira(orderTotal(order))}</div>
-            <p className="row"><Icon name="shield" /><b>{order.status === 'waiting' ? 'Not paid yet. We keep the goods aside for 30 minutes' : order.test ? 'Test payment' : 'Confirmed by Bachs'}</b></p>
+            <p className="row"><Icon name="shield" /><b>{order.status === 'waiting' ? 'Not paid yet. We keep the goods aside for 30 minutes' : order.by_bachs ? `Confirmed by Bachs${how ? `, ${how}` : ''}` : 'Paid'}</b></p>
+            {order.twice && <p className="card deep"><b>Paid twice.</b> Bachs cannot send the second {naira(orderTotal(order))} back by itself. Please return it to {order.buyer}.</p>}
             <div className="pair"><span>Goods</span><span>{naira(order.goods_total)}</span></div>
             <div className="pair"><span>Delivery</span><span>{naira(order.delivery)}</span></div>
           </section>
