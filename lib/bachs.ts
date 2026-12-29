@@ -23,26 +23,35 @@ type Session = {
 };
 type Confirmed = { next_step?: { bank_account?: Partial<Bank> | null } | null };
 
-/** `once` makes a second try safe: Bachs then repeats its first answer instead of doing it again. */
+/** After a quiet spell Bachs once took 25 seconds to make an account. Giving up sooner costs the buyer the account in the chat. */
+const PATIENCE = 45_000;
+/**
+ * `once` makes asking again safe: Bachs then repeats its first answer instead of doing it again. So only with `once` do we keep
+ * asking while Bachs is slow or still busy with the first request. When Bachs says that it is down, two tries are enough.
+ */
 async function bachs<T = Session>(path: string, body?: object, once?: string): Promise<T> {
+  const started = Date.now();
   for (let attempt = 0; ; attempt++) {
     let problem: string;
+    let busy = false;
     try {
       const res = await fetch(`${BASE}/v1/${path}`, {
         method: body ? 'POST' : 'GET',
         headers: { authorization: `Bearer ${KEY}`, ...(body && { 'content-type': 'application/json' }), ...(once && { 'idempotency-key': once }) },
-        body: body && JSON.stringify(body), signal: AbortSignal.timeout(10_000), cache: 'no-store',
+        body: body && JSON.stringify(body), signal: AbortSignal.timeout(once ? 20_000 : 10_000), cache: 'no-store',
       });
       const answer = (await res.json().catch(() => ({}))) as T & { detail?: unknown; error_code?: string };
       if (res.ok) return answer;
       problem = `Bachs ${res.status} ${answer.error_code ?? ''}: ${JSON.stringify(answer.detail ?? 'no details').slice(0, 200)}`;
-      if (res.status < 500) throw new BachsRefused(problem);
+      busy = answer.error_code === 'IDEMPOTENCY_IN_PROGRESS';
+      if (res.status < 500 && !busy) throw new BachsRefused(problem);
     } catch (e) {
       if (e instanceof BachsRefused) throw e;
       problem = `Bachs: ${e instanceof Error ? e.name : 'no connection'}`;
+      busy = e instanceof Error && e.name === 'TimeoutError';
     }
-    if (attempt >= 1) throw new Error(problem);
-    await new Promise((r) => setTimeout(r, 500));
+    if (once && busy ? Date.now() - started > PATIENCE : attempt >= 1) throw new Error(problem);
+    await new Promise((r) => setTimeout(r, once && busy ? 2000 : 500));
   }
 }
 class BachsRefused extends Error {}
@@ -110,6 +119,9 @@ export async function waysToPay(orderId: string): Promise<Ways | null> {
      from orders where id = $1 and status = 'waiting' and hold_until > now()`, [orderId]);
   if (!o || !bachsTakes(o)) return null;
   const failed = (e: unknown) => { console.error(e instanceof Error ? e.message : e); return null; };
+  // A page made without an account offers transfers itself. An account beside it would be a second one for the same order.
+  const [page] = await run<Row>(`select url, (select bank from checkouts where order_id = $1 and way = 'transfer') as bank from checkouts where order_id = $1 and way = 'page' and url is not null`, [orderId]);
+  if (page && !page.bank) return { bank: null, url: page.url };
   const bank = await accountFor(orderId, o).catch(failed);
   // Without an account in the chat, the page has to offer transfers too.
   const url = await pageFor(orderId, o, bank ? await otherMethods() : undefined).catch(failed);

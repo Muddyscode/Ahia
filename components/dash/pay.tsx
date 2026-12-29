@@ -8,6 +8,7 @@ import { otherWays, payText, type ToPay, type Ways } from '@/lib/pay-text';
 export function Pay({ id, order, ways }: { id: string; order: ToPay; ways: Ways | null }) {
   const [copied, setCopied] = useState(false);
   const number = ways?.bank?.account_number;
+  if (ways && !ways.bank && !ways.url) return <div className="to-pay"><p>Your payment details are coming, one moment.</p></div>;
   return (
     <div className="to-pay">
       <p>{payText(order, ways?.bank ?? null)}</p>

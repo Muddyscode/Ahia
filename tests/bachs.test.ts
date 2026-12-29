@@ -22,6 +22,8 @@ type Button = { text: string; web_app?: { url: string }; copy_text?: { text: str
 const said: { text: string; reply_markup?: { inline_keyboard: Button[][] } }[] = [];
 let down = false;
 let noAccounts = false;
+/** Bachs is still working on the first request, and says so this many times. */
+let busy = 0;
 const fake = createServer((req, res) => {
   let raw = '';
   const say = (status: number, body: object) => { res.statusCode = status; res.end(JSON.stringify(body)); };
@@ -38,6 +40,7 @@ const fake = createServer((req, res) => {
     }
     if (req.url!.endsWith('/confirm')) return noAccounts ? say(400, { detail: 'no', error_code: 'BAD_REQUEST' })
       : say(201, { status: 'requires_action', next_step: { type: 'display_instructions', bank_account: { account_name: 'Ahia', account_number: '3822402160', bank_name: 'Test Bank' } } });
+    if (busy-- > 0) return say(409, { detail: 'A request with this Idempotency-Key is still being processed. Please retry shortly.', error_code: 'IDEMPOTENCY_IN_PROGRESS' });
     made.push({ body, key: String(req.headers['idempotency-key']) });
     const id = `chk_${body.reference as string}`;
     const { amount, currency } = body.pricing as { amount: string; currency: string };
@@ -282,4 +285,41 @@ test('someone who has just paid is not left waiting: a new payment is asked abou
   await run(`update checkouts set checked_at = now() - interval '5 seconds' where order_id = $1`, [o.id]);
   await findPayments({ pause: 0, ask: async () => ({ reply: 'Your payment is confirmed, thank you.' }) });
   assert.equal(await o.status(), 'paid');
+});
+
+test('when Bachs is slow, the buyer hears so and still gets the one account in the chat', async () => {
+  const { run, waysToPay } = await load();
+  const { deliver } = await import('../lib/send');
+  const o = await order();
+  const [m] = await run<{ id: string }>(`insert into messages (chat_id, who, body, order_id) values ($1, 'agent', 'All set.', $2) returning id::text`, [o.chat, o.id]);
+  busy = 2;
+  const from = said.length;
+  assert.equal(await deliver(m.id, 50), true);
+  const [first, second, ...more] = said.slice(from).map((s) => s.text);
+  assert.equal(first, 'All set.\n\nYour payment details are coming, one moment.');
+  assert.match(second, /^White sneakers, size 43\n[^]*Transfer ₦22,843 to\nTest Bank\n3822402160/);
+  assert.equal(more.length, 0);
+  assert.equal(made.filter((x) => x.body.reference === `${o.id}:transfer`).length, 1);
+  assert.equal((await waysToPay(o.id))!.bank!.account_number, '3822402160');
+});
+
+test('a page that offers transfers never gets an account beside it, so nobody has two to pay', async () => {
+  const { waysToPay } = await load();
+  const o = await order();
+  noAccounts = true;
+  const first = await waysToPay(o.id);
+  noAccounts = false;
+  assert.deepEqual(await waysToPay(o.id), first);
+});
+
+test('when no payment can be made at all, the buyer who was told to wait hears that too', async () => {
+  const { run } = await load();
+  const { deliver } = await import('../lib/send');
+  const o = await order();
+  const [m] = await run<{ id: string }>(`insert into messages (chat_id, who, body, order_id) values ($1, 'agent', 'All set.', $2) returning id::text`, [o.chat, o.id]);
+  down = true;
+  const from = said.length;
+  assert.equal(await deliver(m.id, 50), false);
+  down = false;
+  assert.deepEqual(said.slice(from).map((s) => s.text), ['All set.\n\nYour payment details are coming, one moment.', 'Sorry, we could not get your payment details. Send us a message here and we will try again.']);
 });

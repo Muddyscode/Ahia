@@ -51,7 +51,7 @@ export async function sendTelegram(m: { body: string; order_id: string | null; s
   }
   // One bot serves every shop. If the buyer is with another shop now, say who is writing.
   const [person] = await run<{ shop_id: string }>('select shop_id from telegram_people where person = $1', [m.app_user]);
-  const text = person && person.shop_id !== m.shop_id ? `${m.shop}: ${m.body}` : m.body;
+  const text = person && person.shop_id !== m.shop_id ? `${m.shop}: ${m.body}`.trim() : m.body;
   if (!payment) return void (await telegram('sendMessage', { chat_id: m.app_user, text }));
   const { order, ways, id } = payment;
   if (!ways && !(TEST_MODE && order.test)) throw new Error('There is no way to pay for this order');
@@ -61,5 +61,5 @@ export async function sendTelegram(m: { body: string; order_id: string | null; s
     ...(ways?.url ? [{ text: otherWays(ways.bank, order.total), web_app: { url: ways.url } }] : []),
     ...(ways ? [] : [{ text: otherWays(null, order.total), callback_data: `pay:${id}` }]),
   ];
-  await telegram('sendMessage', { chat_id: m.app_user, text: `${text}\n\n${payText(order, ways?.bank ?? null)}`, reply_markup: { inline_keyboard: buttons.map((b) => [b]) } });
+  await telegram('sendMessage', { chat_id: m.app_user, text: [text, payText(order, ways?.bank ?? null)].filter(Boolean).join('\n\n'), reply_markup: { inline_keyboard: buttons.map((b) => [b]) } });
 }
