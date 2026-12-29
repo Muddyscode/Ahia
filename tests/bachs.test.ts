@@ -70,7 +70,7 @@ async function order({ test = true, left = 1 } = {}) {
 }
 const paid = (page: string, change: object = {}) => pages.set(page, { ...pages.get(page)!, status: 'completed', payment_status: 'succeeded', charge: { payment_id: 'pay_1', status: 'succeeded' }, ...change });
 
-test('an order gets one bank account and one page, and the buyer pays the charge of each exactly once', async () => {
+test('an order gets one bank account and one page, and only the transfer has the charge in it', async () => {
   const { waysToPay } = await load();
   const o = await order();
   const ways = await waysToPay(o.id);
@@ -79,9 +79,8 @@ test('an order gets one bank account and one page, and the buyer pays the charge
   const mine = made.filter((m) => String(m.body.reference).startsWith(o.id));
   assert.equal(mine.length, 2);
   for (const m of mine) {
-    // Bachs adds the charge on its page. In the account it is in the amount already, so there Bachs must not add it again.
-    const page = m.body.reference === o.id;
-    assert.deepEqual([m.body.pricing, m.body.customer_bears_fee], [{ currency: 'NGN', amount: page ? '22500.00' : '22843.00' }, page]);
+    // On the page the seller pays it. In the account it is in the amount already, so Bachs must never add one.
+    assert.deepEqual([m.body.pricing, m.body.customer_bears_fee], [{ currency: 'NGN', amount: m.body.reference === o.id ? '22500.00' : '22843.00' }, false]);
     assert.equal(m.body.expires_in_minutes, 30);
     assert.ok((m.body.customer as { email: string }).email, 'or Bachs asks the buyer for one');
   }
@@ -107,7 +106,7 @@ test('whatever they pay with, the seller is charged what Bachs really kept', asy
   assert.deepEqual(await run('select payment_charge from orders where id = $1', [o.id]), [{ payment_charge: 337 }]);
 });
 
-test('the seller gets the whole price, whichever way the buyer pays', async () => {
+test('the buyer pays the charge on a transfer, and the seller on card, OPay and the rest', async () => {
   const { waysToPay, askBachs, run } = await load();
   const cost = async (way: 'page' | 'account', charge: object) => {
     const o = await order();
@@ -118,7 +117,7 @@ test('the seller gets the whole price, whichever way the buyer pays', async () =
     return [r.status, r.payment_charge, r.amount];
   };
   assert.deepEqual(await cost('account', { payment_method: 'NGN_BANK_TRANSFER', amount: '22843.00', amount_paid: '22843.00', fees: { amount: '342.65' }, merchant_bears_cost: true }), ['paid', 0, 22843]);
-  assert.deepEqual(await cost('page', { payment_method: 'NGN_CARD', amount: '22500.00', amount_paid: '22950.00', fees: { amount: '450.00' }, merchant_bears_cost: false }), ['paid', 0, 22950]);
+  assert.deepEqual(await cost('page', { payment_method: 'NGN_CARD', amount: '22500.00', amount_paid: '22500.00', fees: { amount: '450.00' }, merchant_bears_cost: true }), ['paid', 450, 22500]);
   // If Bachs takes more from the shop than the buyer paid on top, the seller's page has to show it.
   assert.deepEqual(await cost('account', { amount: '22843.00', amount_paid: '22843.00', fees: { amount: '456.86' }, merchant_bears_cost: true }), ['paid', 114, 22843]);
 });
@@ -126,22 +125,23 @@ test('the seller gets the whole price, whichever way the buyer pays', async () =
 test('an account made before buyers paid the charge still asks for the price alone', async () => {
   const { payText } = await import('../lib/pay-text');
   const o = { total: 22500, area: 'Yaba', address: '', phone: '', until: '3:05 pm', lines: [{ name: 'White sneakers', size: '43', quantity: 1 }] };
-  const text = payText(o, { bank: { bank_name: 'Test Bank', account_number: '3822402160', account_name: 'Ahia' }, url: null });
+  const text = payText(o, { bank_name: 'Test Bank', account_number: '3822402160', account_name: 'Ahia' });
   assert.match(text, /Transfer ₦22,500 to/);
   assert.doesNotMatch(text, /payment charge/);
 });
 
 test('money that comes in twice for one order goes back', async () => {
   const { waysToPay, findPayments, run } = await load();
-  const both = async (second: string) => {
+  const both = async (second: string, last: 'page' | 'account' = 'page') => {
     const o = await order();
     await waysToPay(o.id);
     const ask = { pause: 0, ask: async () => ({ reply: 'Your payment is confirmed, thank you.' }) };
-    paid(o.account);
+    paid(last === 'page' ? o.account : o.page);
     await run(`update checkouts set checked_at = now() - interval '1 hour' where order_id = $1`, [o.id]);
     await findPayments(ask);
     assert.equal(await o.status(), 'paid');
-    paid(o.page, { charge: { payment_id: second, status: 'succeeded', currency: 'NGN', amount: '22500.00', amount_paid: '22950.00', merchant_bears_cost: false } });
+    const amount = last === 'page' ? '22500.00' : '22843.00';
+    paid(o[last], { charge: { payment_id: second, status: 'succeeded', currency: 'NGN', amount, amount_paid: amount, merchant_bears_cost: true } });
     await run(`update checkouts set checked_at = now() - interval '1 hour' where order_id = $1`, [o.id]);
     await findPayments(ask);
     await findPayments(ask);
@@ -149,12 +149,13 @@ test('money that comes in twice for one order goes back', async () => {
     return said.at(-1)!.text;
   };
   const before = sentBack.length;
-  assert.match(await both('pay_card'), /another ₦22,950 has come in for it\. We are sending that back to you now/);
+  assert.match(await both('pay_card'), /another ₦22,500 has come in for it\. We are sending that back to you now/);
   assert.equal(sentBack.length, before + 1);
   // OPay cannot be sent back by Bachs, so nobody may say that it is on its way.
   assert.match(await both('pay_opay'), /We will send that back to you/);
   assert.equal(sentBack.length, before + 1);
   assert.equal((await run('select 1 from checkouts where twice and refund_id is null')).length, 1, 'the owner has to do it');
+  assert.match(await both('pay_opay', 'account'), /another ₦22,843 has come in for it/, 'with the charge they paid on a transfer');
 });
 
 test('money sent to the account of the wrong size pays for the size they changed to', async () => {

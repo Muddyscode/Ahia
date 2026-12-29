@@ -163,7 +163,7 @@ try {
   await look('/dashboard/try, with a payment to make');
   await page.context().route('https://checkout.example/**', (r) => {
     const id = r.request().url().split('/').at(-1)!;
-    sessions.set(id, { ...sessions.get(id), status: 'completed', payment_status: 'succeeded', charge: { payment_id: 'pay_1', status: 'succeeded', payment_method: 'NGN_CARD', currency: 'NGN', amount: '22500.00', amount_paid: '22950.00', fees: { amount: '450.00' }, merchant_bears_cost: false } });
+    sessions.set(id, { ...sessions.get(id), status: 'completed', payment_status: 'succeeded', charge: { payment_id: 'pay_1', status: 'succeeded', payment_method: 'NGN_CARD', currency: 'NGN', amount: '22500.00', amount_paid: '22500.00', fees: { amount: '450.00' }, merchant_bears_cost: true } });
     return r.fulfill({ contentType: 'text/html', body: 'Paid' });
   });
   const beside = page.context().waitForEvent('page');

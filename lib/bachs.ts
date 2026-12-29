@@ -68,13 +68,13 @@ async function note(orderId: string, way: Way, minutes: number) {
   return (await run<Row>('select minutes, outside_id, url, bank from checkouts where order_id = $1 and way = $2', [orderId, way]))[0];
 }
 /**
- * The buyer pays Bachs' charge, and it differs from one way to pay to the next. On the page only Bachs knows which way they
- * pick, so Bachs adds it there. For a transfer we add it ourselves: the chat has to name the exact amount, and Bachs' own sum
- * can end in kobo. `customer_bears_fee` is always sent, so a setting of the Bachs account cannot charge a buyer twice.
+ * The buyer pays Bachs' charge on a transfer in the chat, and the seller pays it on Bachs' page: cards, OPay and the rest.
+ * We add it to the transfer ourselves, because the chat has to name the exact amount and Bachs' own sum can end in kobo. So
+ * Bachs must never add one. `customer_bears_fee` is always sent, or a setting of the Bachs account could decide otherwise.
  */
 const session = (orderId: string, way: Way, o: { total: number; number: number }, minutes: number, more: object) =>
   bachs('checkout-sessions', {
-    pricing: { currency: 'NGN', amount: (way === 'transfer' ? toTransfer(o.total) : o.total).toFixed(2) }, customer_bears_fee: way === 'page', reference: referenceOf(orderId, way),
+    pricing: { currency: 'NGN', amount: (way === 'transfer' ? toTransfer(o.total) : o.total).toFixed(2) }, customer_bears_fee: false, reference: referenceOf(orderId, way),
     metadata: { order_id: orderId, order_number: String(o.number) }, expires_in_minutes: minutes, ...(RECEIPTS && { customer: { email: RECEIPTS } }), ...more,
   }, `order_${orderId}_${way}`);
 
