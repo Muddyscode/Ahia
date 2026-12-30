@@ -1,6 +1,7 @@
 import { naira, toTransfer } from '@/lib/money';
 import type { Area, ItemRow, ShopRow } from '@/lib/shop-data';
 import { COUNTED, type OrderStatus } from '@/lib/orders';
+import { cardName, type Card } from '@/lib/pay-text';
 
 /** Everything the agent may know in one chat, read fresh before every answer. */
 export type View = {
@@ -11,10 +12,12 @@ export type View = {
   lessons: { question: string; answer: string }[];
   /** Questions already passed to the owner. */
   asked: string[];
-  orders: { number: number; status: OrderStatus; area: string; address?: string; phone?: string; paid_at?: Date | string | null; total: number; lines: { name: string; size: string; quantity: number }[] }[];
+  orders: { number: number; status: OrderStatus; area: string; address?: string; phone?: string; paid_at?: Date | string | null; total: number; /** Their saved card is waiting for a yes to this order, or is being charged for it. */ card?: 'asked' | 'charging' | null; lines: { name: string; size: string; quantity: number }[] }[];
   waits: string[];
   haggle: Record<string, Haggle>;
   draft: Draft | null;
+  /** The card they asked us to keep. */
+  card?: Card | null;
   talk: { who: 'buyer' | 'agent' | 'owner' | 'event'; body: string; shown: string[] }[];
 };
 export type Haggle = { round: number; said?: number };
@@ -36,6 +39,10 @@ export type Answered = {
   refund?: { order: number; reason: string } | null;
   /** Another size for something they have paid for. It works until the shop packs it. */
   change_size?: { order: number; id: string; from: string; to: string } | null;
+  /** They have a saved card, but want to pay this order in another way. */
+  other_way?: boolean;
+  /** They want their saved card gone. */
+  remove_card?: boolean;
 };
 
 /** A short name for an item in the prompt. It stays the same between messages. */
@@ -75,8 +82,24 @@ function swapped(v: View, o: Draft) {
     if (line && l.option && item.sizes.some((s) => s.size === l.option)) return { order: p.number, id: l.id, from: line.size, to: l.option };
   }
 }
+/** Taking off the saved card and paying without it are read from the buyer's own words too, so neither depends on the model. */
+function aboutCard(v: View, out: Answered): Answered {
+  if (!out || typeof out !== 'object') return out;
+  if (!v.card) return { ...out, other_way: false, remove_card: false };
+  const last = lately(v).at(-1) ?? '';
+  const asks = v.orders.some((o) => o.card === 'asked');
+  const remove_card = Boolean(out.remove_card) || (/\b(remove|delete|forget|unsave|erase|comot)\b[^.?!]{0,12}\bcard\b/.test(last) && !/\b(how|gift|note|birthday|sim|memory)\b/.test(last));
+  const elsewhere = Boolean(out.other_way) || (/\b(transfer|account number|opay|crypto|(another|other|different|new) (way|card)|not (with |from )?(my|that|the) card)\b/.test(last) && !/\b(use|with|from) (my|the|that) (saved )?card\b/.test(last));
+  const other_way = (elsewhere && (asks || Boolean(out.send_payment))) || (remove_card && asks);
+  // The new order would be the same one again, and then the card would be asked for once more.
+  const send_payment = out.send_payment && !(other_way && asks && !changedOrder(v, out.order));
+  const reply = remove_card ? (inPidgin(v.talk) ? `Done. We don comot your ${cardName(v.card)}.` : `Done. Your ${cardName(v.card)} is no longer saved here.`) : out.reply;
+  return { ...out, remove_card, other_way, send_payment, reply };
+}
+
 /** Models write "Yaba" for "Yaba, Surulere, Ikeja", or leave out the size of something that has none. Both are clear enough. */
-export function tidy(v: View, out: Answered): Answered {
+export function tidy(v: View, answer: Answered): Answered {
+  const out = aboutCard(v, answer);
   const o = out?.order;
   if (!o || typeof o !== 'object') return out;
   const items = list(o.items).map((l) => {
@@ -264,6 +287,8 @@ export function check(v: View, out: Answered): string[] {
   if (out.reply.length > 1500) bad.push('reply is far too long');
   const paid = v.orders.some(isPaid);
   if (!paid && out.reply.split(/[.!?\n]/).some(claimsPaid)) bad.push('no payment has been confirmed by Bachs, so do not say that money has arrived');
+  if (!paid && sentences(out.reply).some((x) => /\b(charged|debited|deducted|(took|taken|taking) (it|the money|₦\S+) from)\b/i.test(x) && !/\b(not|never|once|when|if|after|before|until|will|no)\b|n['’]t\b/i.test(x))) bad.push('their card has not been charged, so do not say so; they pay by saying yes or tapping the button');
+  if (!out.remove_card && /\bcard\b[^.?!]{0,25}\b(removed|deleted|gone|no longer saved)\b|\b(removed|deleted) your\b[^.?!]{0,20}\bcard\b/i.test(out.reply)) bad.push(v.card ? 'to take their card off, set remove_card to true' : 'no card of theirs is saved here, so do not say that one was removed');
   if (justPaid(v) && !out.reply.split(/[.!?\n]/).some((x) => claimsPaid(x) || /\b(have|got) your (payment|money)\b/i.test(x)))
     bad.push('Bachs has just confirmed their payment, so first tell them it came in and for which goods');
 

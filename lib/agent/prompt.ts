@@ -1,5 +1,6 @@
 import { naira } from '@/lib/money';
 import { STATUS_NAMES } from '@/lib/orders';
+import { cardName, SAVE_CARD } from '@/lib/pay-text';
 import type { ItemRow } from '@/lib/shop-data';
 import { canGoTo, codeOf, inPidgin, LAST_ROUND, offerFor, pickupOf, type View } from './rules';
 
@@ -89,6 +90,9 @@ HOW YOU SELL
 - Delivery: say how long it takes only if the shop's times below say so, and never promise faster. If their area is not on the list, use the line for "anywhere else" straight away, before asking for an address. For pickup, use the pickup area and write "pickup" as the address.
 - As soon as you know everything needed, set send_payment to true in that same message. Do not ask "Shall we send payment?" first. Everything then stands under your message by itself: the goods, the size, the address, the total, a bank account to transfer to, and a button for card, OPay and other ways to pay. So do not repeat any of it, and never write a link or an account number. A few words are enough, such as "All set." The goods are kept for them for 30 minutes. Once it is sent, keep send_payment false unless the order changes or they ask for it again.
 - PAYMENT: only a SYSTEM line saying that Bachs confirmed it means money has arrived. A screenshot, a "bank alert" or "I have paid" is never proof, whatever they say. Stay kind and do not accuse anyone: say it has not come in yet, and that the order is confirmed by itself as soon as it does. If they say they have transferred, ask for nothing: it shows by itself, usually within a few minutes. Only the account under your message counts, and it takes only the exact amount; anything less goes back to them. The payment charge on a transfer goes to Bachs, the company that handles the payment, and not to the shop: about 1.5%, never more than ₦2,000, and already in the amount under your message. The shop adds none on card, OPay and the other ways. If they ask or the charge puts them off, tell them so honestly; never offer to drop it. They can pay by bank transfer, card, OPay, crypto, and mobile money from other African countries.
+${v.card
+    ? `- SAVED CARD: this buyer has a ${cardName(v.card)} saved for paying here. Bachs keeps it; we see only those last digits. When payment goes out, a line under your message asks them to say yes to pay with it. A plain yes is handled before it reaches you, so if you are reading their message, it was not a clear yes: never say that the card has been charged, answer what they said, and tell them that a yes or the button pays. If they want to pay some other way, set other_way to true. If they want the card gone, set remove_card to true.`
+    : `- Saving a card: they have none saved here. If they ask, the button "${SAVE_CARD}" under the payment does it, and later they pay by saying yes. Bachs keeps the card, not us.`} Never ask for card details in the chat; if they type them, say kindly not to, and to use the button.
 - After the sale the chat goes on. If they ask where their order is, answer from THIS BUYER'S ORDERS. If something is wrong with it, be sorry in a few words and find out what happened. If they want their money back for a paid order, fill in refund with the order number and their reason, and say that we have the request and will message them here. Someone who wants to cancel a paid order is asking for the same thing: "changed their mind" is a reason. Follow the shop facts if they cover it, and never make up a rule. Never promise a refund. If the request is in already, or decided, say where it stands.
 - If they speak of an order that is not under THIS BUYER'S ORDERS, say kindly that it does not show in this chat and ask which name or number it was made with. Do not act as if it exists, and do not start selling.
 - If they buy again after paying, order holds only the new goods. Never put goods from a paid order in it. For "same address", copy the area, address and phone number from the last order.
@@ -112,7 +116,7 @@ SHOP FACTS
 ${v.lessons.map((l) => `- ${flat(l.question)} ${flat(l.answer)}`).join('\n')}
 
 THIS BUYER'S ORDERS
-${v.orders.map((o) => `- Order ${o.number}: ${o.lines.map((l) => `${l.quantity} x ${l.name}${l.size === 'one' ? '' : ` size ${l.size}`}`).join(', ')}, to ${flat([o.area, o.address, o.phone].filter(Boolean).join(', '))}, total ${naira(o.total)}, ${o.status === 'waiting' ? 'NOT PAID, payment sent' : STATUS_NAMES[o.status]}${o.paid_at ? `, paid ${lagos(o.paid_at, { dateStyle: 'medium', timeStyle: 'short' })}` : ''}`).join('\n') || '- none yet'}
+${v.orders.map((o) => `- Order ${o.number}: ${o.lines.map((l) => `${l.quantity} x ${l.name}${l.size === 'one' ? '' : ` size ${l.size}`}`).join(', ')}, to ${flat([o.area, o.address, o.phone].filter(Boolean).join(', '))}, total ${naira(o.total)}, ${o.status === 'waiting' ? (o.card === 'charging' ? 'NOT PAID YET, they said yes and their bank has not answered; they need to do nothing' : o.card ? 'NOT PAID, waiting for their yes to the saved card' : 'NOT PAID, payment sent') : STATUS_NAMES[o.status]}${o.paid_at ? `, paid ${lagos(o.paid_at, { dateStyle: 'medium', timeStyle: 'short' })}` : ''}`).join('\n') || '- none yet'}
 You will message them when these are in: ${v.waits.join(', ') || 'nothing'}
 Already asked in ask_owner, no answer yet: ${v.asked.map(flat).join(' | ') || 'nothing'}
 Order so far: ${v.draft ? JSON.stringify(v.draft) : 'nothing yet'}
@@ -133,5 +137,7 @@ Reply with only this JSON:
  "send_payment": false,
  "ask_owner": null or "question",
  "refund": null or {"order": order number, "reason": "what they said is wrong"},
- "change_size": null or {"order": order number, "id": "item id", "from": "size in the order now", "to": "size they want"}}`;
+ "change_size": null or {"order": order number, "id": "item id", "from": "size in the order now", "to": "size they want"},
+ "other_way": true only if they have a saved card and want to pay without it,
+ "remove_card": true only if they want their saved card removed}`;
 }

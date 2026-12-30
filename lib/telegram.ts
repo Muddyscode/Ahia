@@ -1,16 +1,18 @@
 import 'server-only';
-import { answer } from './agent/answer';
+import { answer, finishCard } from './agent/answer';
 import { BACHS_ON } from './bachs';
 import { run } from './db';
 import { TEST_MODE } from './env';
 import { confirmPayment } from './payments';
 import { connectTelegram, ownerOf, readOwner } from './owner/chat';
+import { claimYes, notByCard } from './saved-cards';
+import { payAnotherWay } from './send';
 import { telegram } from './telegram-api';
 
 type Person = { id: number; first_name?: string; last_name?: string };
 export type Update = {
   update_id: number;
-  message?: { message_id: number; from?: Person; chat: { id: number; type: string }; text?: string; caption?: string };
+  message?: { message_id: number; from?: Person; chat: { id: number; type: string }; text?: string; caption?: string; forward_origin?: unknown };
   callback_query?: { id: string; from: Person; data?: string };
 };
 /** What is left to do after an update is saved: the slow part, answering. */
@@ -29,7 +31,20 @@ async function chatWith(shopId: string, person: string, from: Person) {
 export async function receive(u: Update): Promise<Later> {
   if (u.callback_query) {
     const { id, from, data } = u.callback_query;
-    const order = /^pay:([0-9a-f-]{36})$/.exec(data ?? '')?.[1];
+    const [, what, order] = /^(pay|card|ways):([0-9a-f-]{36})$/.exec(data ?? '') ?? [];
+    if (order && what !== 'pay') {
+      const [its] = await run<{ id: string }>(`select c.id from orders o join chats c on c.id = o.chat_id where o.id = $1 and o.status = 'waiting' and c.app = 'tg' and c.app_user = $2`, [order, String(from.id)]);
+      const open = its && (what === 'card' ? await claimYes(order, its.id) : await notByCard(order));
+      return async () => {
+        await telegram('answerCallbackQuery', { callback_query_id: id, text: !open ? 'This payment is no longer open' : what === 'card' ? 'Paying now' : '' }).catch(() => {});
+        if (!open) return;
+        if (what === 'ways') await payAnotherWay(its.id, order, 'asked');
+        else {
+          await finishCard(its.id, order);
+          await answer(its.id, { pause: 0 });
+        }
+      };
+    }
     // Stands in for Bachs while there is no key, and only for the person the order belongs to.
     const [mine] = TEST_MODE && !BACHS_ON && order
       ? await run(`select 1 from orders o join chats c on c.id = o.chat_id where o.id = $1 and o.test and c.app = 'tg' and c.app_user = $2`, [order, String(from.id)]) : [];
@@ -74,7 +89,9 @@ export async function receive(u: Update): Promise<Later> {
   if (!now) return say(person, 'Hello! Open the link of the shop you want, and we will take it from there.');
   const chat = await chatWith(now.shop_id, person, m.from);
   const text = m.text ?? ['[The buyer sent something that is not text, such as a picture or a voice note. You cannot see it.]', m.caption].filter(Boolean).join(' ');
-  await run(`insert into messages (chat_id, who, body, outside_id) values ($1, 'buyer', $2, $3) on conflict do nothing`, [chat, text.slice(0, 1500), String(m.message_id)]);
+  // Someone else's words. A yes in them is not this buyer's yes.
+  const body = m.forward_origin ? `[Sent on from another chat] ${text}` : text;
+  await run(`insert into messages (chat_id, who, body, outside_id) values ($1, 'buyer', $2, $3) on conflict do nothing`, [chat, body.slice(0, 1500), String(m.message_id)]);
   return () => answer(chat);
 }
 

@@ -15,6 +15,18 @@ const ownerChat = 'lib/owner/chat.ts';
 const ownerPrompt = 'lib/owner/prompt.ts';
 
 export const OLD_BUGS: OldBug[] = [
+  /* ---------- paying with a saved card, 30 December 2026: the first was found while building, the rest guard the money ---------- */
+  { what: 'saved card: a new way to pay takes the reference of the transfer', file: 'lib/bachs.ts', find: '`${orderId}:${way}`', put: '`${orderId}:transfer`' },
+  { what: 'saved card: a second yes charges again', file: 'lib/saved-cards.ts', find: 'k.yes_at is null and k.over_at is null and k.price = $3', put: 'k.over_at is null and k.price = $3' },
+  { what: 'saved card: a yes pays another amount than the one in the question', file: 'lib/saved-cards.ts', find: ' and k.price = $3', put: ' and $3::int > 0' },
+  { what: 'saved card: a yes pays from another card than the one in the question', file: 'lib/saved-cards.ts', find: 'and s.chat_id = $2 and s.customer_id = k.customer_id returning 1', put: 'and s.chat_id = $2 returning 1' },
+  { what: 'saved card: a yes to another question pays', file: 'lib/saved-cards.ts', find: "k.asked_id = (select max(id) from messages where chat_id = $1 and who <> 'buyer')", put: 'k.asked_id is not null' },
+  { what: 'saved card: a yes written before the question pays', file: 'lib/saved-cards.ts', find: 'BigInt(m.outside_id!) > BigInt(k.seen_id)', put: 'BigInt(m.outside_id!) > 0n' },
+  { what: 'saved card: "yes but make it 44" pays for the 43', file: 'lib/saved-cards.ts', find: '.every((w) => !w || CORE.includes(w) || AROUND.includes(w))', put: '.some((w) => CORE.includes(w))' },
+  { what: "saved card: somebody else's yes, sent on, pays", file: 'lib/telegram.ts', find: 'm.forward_origin ?', put: '!m.from ?' },
+  { what: 'saved card: another person taps the button', file: 'lib/telegram.ts', find: "and o.status = 'waiting' and c.app = 'tg' and c.app_user = $2`", put: "and o.status = 'waiting' and c.app = 'tg' and $2 <> ''`" },
+  { what: 'saved card: kept without being asked to', file: 'lib/bachs.ts', find: "c.way === 'save' && came?.chat", put: 'came?.chat' },
+  { what: 'saved card: Bachs adds its fee to what the buyer said yes to', file: 'lib/bachs.ts', find: "s.fee_preference === 'org_pays' && ", put: '' },
   /* ---------- the buyer pays Bachs' charge on transfers, 29 December 2026 ---------- */
   { what: 'charges the buyer on card and OPay', file: 'lib/bachs.ts', find: 'customer_bears_fee: false', put: "customer_bears_fee: way === 'page'" },
   { what: 'charges a buyer twice for a transfer', file: 'lib/bachs.ts', find: 'customer_bears_fee: false', put: 'customer_bears_fee: true' },

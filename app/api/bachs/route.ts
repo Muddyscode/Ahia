@@ -8,10 +8,12 @@ export const maxDuration = 120;
 export async function POST(req: Request) {
   const raw = await req.text();
   if (!signedByBachs(raw, req.headers.get('x-bachs-signature-v2'))) return new Response('Not from Bachs', { status: 400 });
-  const { data } = JSON.parse(raw) as { data?: { checkout_id?: unknown } };
-  if (typeof data?.checkout_id !== 'string') return new Response('ok');
+  const { data } = JSON.parse(raw) as { data?: { checkout_id?: unknown; charge_id?: unknown } };
+  // A charge on a saved card has no page, so it comes with its own number only.
+  const id = data?.checkout_id ?? data?.charge_id;
+  if (typeof id !== 'string') return new Response('ok');
   try {
-    const came = await askBachs(data.checkout_id);
+    const came = await askBachs(id);
     if (came) after(() => tellBuyer(came, { pause: 0 }));
   } catch (e) {
     // Bachs sends it again when we answer with an error.

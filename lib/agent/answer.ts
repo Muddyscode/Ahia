@@ -1,10 +1,12 @@
 import 'server-only';
 import type { AppKey } from '@/components/icons';
+import { takeFromCard } from '@/lib/bachs';
 import { all, run } from '@/lib/db';
 import { TEST_MODE } from '@/lib/env';
 import { naira } from '@/lib/money';
 import { changeSize, openOrder, SoldOut } from '@/lib/payments';
-import { deliver, sayToBuyer } from '@/lib/send';
+import { cardOf, claimYes, forgetCard, notByCard, yesIn } from '@/lib/saved-cards';
+import { deliver, payAnotherWay, sayToBuyer, sayTwice, stillWorking } from '@/lib/send';
 import { areasOf, itemsOf, releaseUnpaid, type ShopRow } from '@/lib/shop-data';
 import { askGemini } from './gemini';
 import { buyerPrompt } from './prompt';
@@ -18,7 +20,7 @@ const MOST_A_DAY = 80;
 const CLOSED = 'We are closed for now. Please come back soon.';
 
 async function look(chat: ChatRow): Promise<{ view: View; last: Message | undefined }> {
-  const [[shop], items, areas, lessons, asked, orders, held, waits, talk] = await Promise.all([
+  const [[shop], items, areas, lessons, asked, orders, held, waits, talk, card] = await Promise.all([
     run<ShopRow>('select * from shops where id = $1', [chat.shop_id]),
     itemsOf(chat.shop_id),
     areasOf(chat.shop_id),
@@ -26,11 +28,13 @@ async function look(chat: ChatRow): Promise<{ view: View; last: Message | undefi
     run<{ question: string }>('select l.question from lessons l join lesson_chats c on c.lesson_id = l.id where c.chat_id = $1 and l.answer is null', [chat.id]),
     run<View['orders'][number]>(
       `select o.number, o.status, o.area, o.address, o.phone, o.paid_at, o.goods_total + o.delivery as total,
+         (select case when k.yes_at is null then 'asked' else 'charging' end from checkouts k where k.order_id = o.id and k.way = 'card' and k.paid_at is null and k.over_at is null) as card,
          (select json_agg(json_build_object('name', l.name, 'size', l.size, 'quantity', l.quantity)) from order_lines l where l.order_id = o.id) as lines
        from orders o where o.chat_id = $1 and o.status <> 'cancelled' order by o.created_at desc limit 5`, [chat.id]),
     run<{ item_id: string; size: string; quantity: number }>(`select l.item_id, l.size, l.quantity from order_lines l join orders o on o.id = l.order_id where o.chat_id = $1 and o.status = 'waiting'`, [chat.id]),
     run<{ what: string }>('select what from waits where chat_id = $1', [chat.id]),
     run<Message>('select * from (select id::text, who, body, shown, order_id from messages where chat_id = $1 order by messages.id desc limit 40) m order by m.id::bigint', [chat.id]),
+    cardOf(chat.id),
   ]);
   // What this buyer already has aside is still theirs to buy.
   for (const h of held) {
@@ -40,7 +44,7 @@ async function look(chat: ChatRow): Promise<{ view: View; last: Message | undefi
   const names = new Map(items.map((i) => [i.id, i.name]));
   return {
     view: {
-      shop, items, areas, lessons, asked: asked.map((a) => a.question), orders, waits: waits.map((w) => w.what), haggle: chat.haggle, draft: chat.draft,
+      shop, items, areas, lessons, asked: asked.map((a) => a.question), orders, waits: waits.map((w) => w.what), haggle: chat.haggle, draft: chat.draft, card,
       talk: talk.map((m) => ({ who: m.who, body: m.body, shown: m.shown.map((id) => names.get(id) ?? 'an item we no longer sell') })),
     },
     last: talk.at(-1),
@@ -80,6 +84,11 @@ function save(chat: ChatRow, v: View, out: Answered, seen: string) {
       const [lesson] = old ? [old] : await q<{ id: string }>('insert into lessons (shop_id, question) values ($1, $2) returning id', [v.shop.id, question]);
       await q('insert into lesson_chats values ($1, $2) on conflict do nothing', [lesson.id, chat.id]);
     }
+    if (out.remove_card) await forgetCard(chat.id, q);
+    if (out.other_way) {
+      orderId ??= (await q<{ id: string }>(`select id from orders where chat_id = $1 and status = 'waiting' order by created_at desc limit 1`, [chat.id])).at(0)?.id ?? null;
+      if (orderId && !(await notByCard(orderId, q))) orderId = null;
+    }
     const [m] = await q<{ id: string }>(`insert into messages (chat_id, who, body, shown, order_id) values ($1, 'agent', $2, $3, $4) returning id::text`,
       [chat.id, out.reply.trim(), picturesIn(v, out).map((i) => i.id), orderId]);
     await q('update chats set haggle = $2, draft = coalesce($3, draft), buyer = $4, answered_id = $5, stuck = false, tries = 0, changed_at = now() where id = $1',
@@ -118,6 +127,15 @@ async function answerOnce(chat: ChatRow, ask: Ask): Promise<string | null> {
   }
 }
 
+/** Takes the money for a yes that has been claimed, and tells the buyer unless it worked: then the news is in the chat, and the agent says thank you. */
+export async function finishCard(chatId: string, orderId: string) {
+  const came = await takeFromCard(orderId);
+  if (came === 'working') await stillWorking(chatId);
+  else if (came === 'told') return;
+  else if (came.declined) await payAnotherWay(chatId, orderId, 'declined');
+  else if (came.twice) await sayTwice(chatId, came.twice);
+}
+
 export type Tools = { ask?: Ask; pause?: number };
 
 /**
@@ -134,8 +152,15 @@ export async function answer(chatId: string, { ask = askGemini, pause = 1500 }: 
       await new Promise((r) => setTimeout(r, pause));
       const [chat] = await run<ChatRow>('select id, shop_id, app, buyer, haggle, draft, answered_id::text, taken_over from chats where id = $1', [chatId]);
       if (chat.taken_over) return;
-      const message = await answerOnce(chat, ask);
-      if (message) await deliver(message);
+      // Money never waits for the model, and the model never decides that somebody said yes.
+      const yes = await yesIn(chatId);
+      if (yes && (await claimYes(yes.order, chatId))) {
+        await run('update chats set answered_id = $2, stuck = false, tries = 0, changed_at = now() where id = $1', [chatId, yes.last]);
+        await finishCard(chatId, yes.order);
+      } else {
+        const message = await answerOnce(chat, ask);
+        if (message) await deliver(message);
+      }
     } catch (e) {
       failed = true;
       console.error('Agent could not answer:', e instanceof Error ? e.message : e);
