@@ -133,10 +133,12 @@ try {
   await page.click('text=Open my shop');
   await page.waitForURL('**/dashboard?new=1');
 
-  /* Something on every screen: an area, two sales, and a refund to decide. */
+  /* Something on every screen: a rider, an area, two sales, and a refund to decide. */
   await page.goto(`${site}/dashboard/delivery`);
+  await page.fill('[name=name]', 'Kunle');
+  await page.click('text=Add rider');
+  await page.waitForSelector('[name=rider] option:text("Kunle")', { state: 'attached' });
   await page.fill('[name=area]', 'Lagos mainland, Ikeja and Surulere');
-  await page.fill('[name=courier]', 'Kunle');
   await page.fill('[name=charge]', '2500');
   await page.fill('[name=takes]', 'Same day if paid before 2pm, otherwise next day');
   await page.click('text=Add it');
