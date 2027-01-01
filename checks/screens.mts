@@ -142,7 +142,7 @@ try {
   await page.fill('[name=charge]', '2500');
   await page.fill('[name=takes]', 'Same day if paid before 2pm, otherwise next day');
   await page.click('text=Add it');
-  await page.waitForSelector('.row');
+  await page.waitForSelector('.row:has-text("Lagos mainland")');
   for (let i = 0; i < 2; i++) {
     await page.goto(`${site}/dashboard`);
     await page.click('button:text("Send me a buyer")');
