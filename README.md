@@ -66,12 +66,15 @@ Table files in `db/` never change once they are pushed; put changes in a new fil
 
 Not connected yet: WhatsApp, Instagram, payouts, and refunds of real money. Alerts and the end-of-day report run on a timer inside the site, so a host that sleeps between visits needs a scheduled call to `tellOwners`.
 
-- `lib/turntable.ts` draws every turning 3D product with one shared renderer and falls back to a still picture.
+- `lib/turntable.ts` and `components/turning-item.tsx` draw a turning 3D product and fall back to a still picture. No page shows one now.
 - `lib/chats.ts` holds the sample chats, and `components/chat-phone.tsx` plays them.
-- `lib/shops.ts` holds the six shop colours and the demo shop.
+- `lib/shops.ts` holds the six shop colours and the demo shop. `lib/sample.ts` holds its goods, its prices and whether the delivery switch starts on.
+- `app/globals.css` holds the letters and colours. `--small` there is the letter for small headings.
 
 Every animation has a calm version for people who ask their device for less motion.
 
 ## Credits
 
-3D models: "Materials Variants Shoe" by Shopify (recoloured) and "Sunglasses Khronos", from the Khronos sample models, CC BY 4.0. Keep the credit in the footer while they are used.
+3D models: "Materials Variants Shoe" by Shopify (recoloured) and "Sunglasses Khronos", from the Khronos sample models, CC BY 4.0. Put this credit back in the footer if a page shows them again.
+
+Letters: Ojuju by Chisaokwu Joboson and Danfo by Afrotype, both under the SIL Open Font License, with their licences in `app/fonts`. The pictures of goods and of the seller are made with AI and stand in until there are real ones.

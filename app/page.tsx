@@ -1,25 +1,29 @@
+import { Away } from '@/components/landing/away';
+import { Bargain } from '@/components/landing/bargain';
 import { Channels } from '@/components/landing/channels';
-import { FakeAlert } from '@/components/landing/fake-alert';
-import { Footer } from '@/components/landing/footer';
-import { GoodsShelf } from '@/components/landing/goods-shelf';
+import { Close } from '@/components/landing/close';
 import { Hero } from '@/components/landing/hero';
-import { Owner } from '@/components/landing/owner';
+import { Kept, Leaks } from '@/components/landing/leaks';
 import { Questions } from '@/components/landing/questions';
+import { Rider } from '@/components/landing/rider';
+import { Tap } from '@/components/landing/tap';
 import '@/components/landing/landing.css';
-import '@/components/item.css';
 
 export default function LandingPage() {
   return (
-    <>
-      <main>
-        <Hero />
-        <FakeAlert />
+    <div className="land">
+      <Hero />
+      <main className="sheet">
+        <Away />
+        <Leaks />
+        <Kept />
+        <Tap />
+        <Bargain />
+        <Rider />
         <Channels />
-        <Owner />
-        <GoodsShelf />
         <Questions />
       </main>
-      <Footer />
-    </>
+      <Close />
+    </div>
   );
 }

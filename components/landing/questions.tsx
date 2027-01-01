@@ -10,8 +10,8 @@ const QUESTIONS = [
 
 export function Questions() {
   return (
-    <section className="questions" id="questions">
-      <h2>You are asking</h2>
+    <section className="wrap questions" id="questions">
+      <h2>What sellers ask us</h2>
       <div>
         {QUESTIONS.map(([q, a]) => (
           <details name="questions" key={q}>

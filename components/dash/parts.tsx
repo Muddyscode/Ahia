@@ -25,12 +25,12 @@ export function OrderLine({ order: o }: { order: OrderRow }) {
   );
 }
 
-/** Steps that climb. Each block is a real part of the picture, tallest last. */
+/** A few counts side by side, in the order they happen. */
 export function Steps({ steps }: { steps: { big: string; small: string; tone?: string }[] }) {
   return (
     <div className="steps">
       {steps.map((s, i) => (
-        <div key={s.small} className={s.tone} style={{ '--n': i, '--of': steps.length - 1 } as React.CSSProperties}><strong>{s.big}</strong><span>{s.small}</span></div>
+        <div key={s.small} className={s.tone} style={{ '--n': i } as React.CSSProperties}><strong>{s.big}</strong><span>{s.small}</span></div>
       ))}
     </div>
   );

@@ -1,6 +1,7 @@
-import { siInstagram, siTelegram, siTiktok, siWhatsapp } from 'simple-icons';
+import { siFacebook, siInstagram, siTelegram, siTiktok, siWhatsapp } from 'simple-icons';
 
 const PATHS = {
+  left: 'M15 5l-7 7 7 7',
   arrow: 'M5 12h14M13 6l6 6-6 6',
   x: 'M6 6l12 12M18 6 6 18',
   tick: 'M5 12.5l4.5 4.5L19 7.5',
@@ -35,10 +36,12 @@ export function Icon({ name, size }: { name: IconName; size?: number }) {
   );
 }
 
-const APPS = { wa: siWhatsapp, tg: siTelegram, ig: siInstagram, tt: siTiktok } as const;
-export type AppKey = keyof typeof APPS;
+const APPS = { wa: siWhatsapp, tg: siTelegram, ig: siInstagram, tt: siTiktok, fb: siFacebook } as const;
+export type AppName = keyof typeof APPS;
+/** The apps a shop can already be set up with. */
+export type AppKey = Exclude<AppName, 'fb'>;
 
-export function AppIcon({ app, size = 21 }: { app: AppKey; size?: number }) {
+export function AppIcon({ app, size = 21 }: { app: AppName; size?: number }) {
   return (
     <svg width={size} height={size} viewBox="0 0 24 24" fill="currentColor" aria-hidden="true" style={{ flex: 'none' }}>
       <path d={APPS[app].path} />

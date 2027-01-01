@@ -30,8 +30,9 @@ export default async function TodayPage({ searchParams }: { searchParams: Promis
   const hours = Array.from({ length: hour - first + 1 }, (_, i) => ({ name: `${first + i}:00`, value: sums.hours.find((h) => h.hour === first + i)?.sold ?? 0 }));
 
   return (
-    <DashPage tall title={justOpened ? 'You are open' : `Hello, ${shop.name}`} sub={justOpened ? 'Your shop link is live. Share it anywhere.' : sums.orders ? `${sums.orders} sold today.` : 'Quiet so far today.'}
-      nightTitle={justOpened ? undefined : `Rest, ${shop.name}`} nightSub={justOpened ? undefined : sums.orders ? `${sums.orders} sold today. We will call you if you are needed.` : 'We will call you if you are needed.'}>
+    <DashPage title={justOpened ? 'You are open' : `${hour < 12 ? 'Good morning' : hour < 17 ? 'Good afternoon' : 'Good evening'}, ${shop.name}`}
+      sub={justOpened ? 'Your shop link is live. Share it anywhere.' : needs.length ? `${needs.length === 1 ? 'One thing needs' : `${needs.length} things need`} you. The rest is handled.` : 'Everything is handled. We’ll write to you if you’re needed.'}
+      figure={{ sum: naira(sums.sold), line: !sums.orders ? 'sold so far today.' : sums.orders === 1 ? 'sold today. 1 order, confirmed paid.' : `sold today. ${sums.orders} orders, every one confirmed paid.` }}>
       {shop.stopped_at && <section className="card deep"><b>Ahia has stopped new orders in your shop.</b> We are checking something, and we will write to you.</section>}
       {!shop.stopped_at && shop.paused_at && <section className="card deep"><b>Your shop is closed.</b> Nobody can buy until you <Link href="/dashboard/settings"><b>open it again</b></Link>.</section>}
       {TEST_MODE && (
@@ -41,18 +42,16 @@ export default async function TodayPage({ searchParams }: { searchParams: Promis
         </section>
       )}
       <div className="cols even">
-        <section className="card c5">
-          <h2>Sold today</h2>
-          <div className="sum">{naira(sums.sold)}</div>
-          <p className="muted">{!sums.orders ? 'No orders yet.' : sums.orders === 1 ? '1 order, confirmed paid.' : `${sums.orders} orders, every one confirmed paid.`}</p>
-          <Bars values={hours} from={`${first}:00`} to="Now" label="Sales by the hour" />
-        </section>
         <section className="card c7">
           <h2>Needs you</h2>
           {needs.map(([icon, title, sub, href]) => (
             <Link className="row link" key={title} href={href}><Icon name={icon} /><span className="grow"><b>{title}</b><span className="muted">{sub}</span></span><Icon name="arrow" /></Link>
           ))}
           {!needs.length && <Empty>Nothing right now.</Empty>}
+        </section>
+        <section className="card c5">
+          <h2>Hour by hour</h2>
+          <Bars values={hours} from={`${first}:00`} to="Now" label="Sales by the hour" />
         </section>
         <section className="card c7">
           <h2>Latest orders</h2>

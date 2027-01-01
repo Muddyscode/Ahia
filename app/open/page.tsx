@@ -18,13 +18,13 @@ import './open.css';
 export const metadata: Metadata = { title: 'Open your shop' };
 
 const STEPS = [
-  ['Open your shop tonight', 'market'],
+  ['Open your shop', 'market'],
   ['What do we call it?', 'market'],
-  ['Show us what you sell', 'red'],
-  ['How low can it go?', 'red'],
-  ['How should it sound?', 'ink'],
-  ['Where are your buyers?', 'ink'],
-  ['Where do we pay you?', 'ink'],
+  ['Show us what you sell', 'seller'],
+  ['How low can it go?', 'adire'],
+  ['How should it sound?', 'seller'],
+  ['Where are your buyers?', 'market'],
+  ['Where do we pay you?', 'seller'],
 ] as const;
 const SELLS = ['Clothes and shoes', 'Food', 'Phones and gadgets', 'Beauty', 'Something else'];
 const VOICES = [
@@ -59,7 +59,7 @@ export default async function OpenPage({ searchParams }: { searchParams: Promise
       <div className={`open-scene ${scene}`}>
         <div className="open-top"><Link className="logo" href="/"><Mark />Ahia</Link><b>{step + 1} of {STEPS.length}</b></div>
         <h1 key={step}>{title}</h1>
-        <div className="climb" aria-hidden="true">{STEPS.map((_, i) => <i key={i} className={i < step ? 'done' : i === step ? 'now' : ''} style={{ '--n': i } as React.CSSProperties} />)}</div>
+        <div className="trail" aria-hidden="true">{STEPS.map((_, i) => <i key={i} className={i < step ? 'done' : i === step ? 'now' : ''} />)}</div>
       </div>
       <div className="open-form" key={step}>
         {step === 0 && <SignIn />}

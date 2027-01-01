@@ -1,8 +1,8 @@
 import type { Metadata } from 'next';
 import { notFound } from 'next/navigation';
 import { cache } from 'react';
+import { DemoShop } from '@/components/shop/demo-shop';
 import { ShopPage } from '@/components/shop/shop-page';
-import { DemoShop } from '@/components/shop/storefront';
 import { publicShop } from '@/lib/public-shop';
 import { DEMO_SHOP } from '@/lib/shops';
 
