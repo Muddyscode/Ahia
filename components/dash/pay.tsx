@@ -2,12 +2,13 @@
 import { useState } from 'react';
 import { payPractice } from '@/app/dashboard/actions';
 import { Form } from '@/components/ui/form';
-import { otherWays, payText, type ToPay, type Ways } from '@/lib/pay-text';
+import { checkoutText, otherWays, payText, type ToPay, type Ways } from '@/lib/pay-text';
 
 /** What a buyer gets under the last message in their app: the order, the account, and the other ways to pay. */
 export function Pay({ id, order, ways }: { id: string; order: ToPay; ways: Ways | null }) {
   const [copied, setCopied] = useState(false);
   const number = ways?.bank?.account_number;
+  if (order.key) return <div className="to-pay"><p>{checkoutText(order)}</p><a className="btn small" href={`/checkout/${order.key}`} target="_blank" rel="noopener">Check out</a></div>;
   if (ways && !ways.bank && !ways.url) return <div className="to-pay"><p>Your payment details are coming, one moment.</p></div>;
   return (
     <div className="to-pay">

@@ -10,7 +10,7 @@ import { myShop } from '@/lib/my-shop';
 import type { OrderStatus } from '@/lib/orders';
 import { messagesOf, ordersOf } from '@/lib/shop-data';
 import { readyText } from '@/lib/ready';
-import { advance, askAgain, askRefund } from '../../actions';
+import { advance, askAgain, askRefund, refused } from '../../actions';
 
 const PATH: [OrderStatus, string, string][] = [['paid', 'Pack it', 'Paid'], ['packed', 'Call the rider', 'Packed'], ['on_the_way', 'On its way', 'Sent out'], ['delivered', 'Delivered', 'Delivered']];
 const BUTTON: Partial<Record<OrderStatus, [OrderStatus, string]>> = { paid: ['packed', 'I have packed it'], packed: ['on_the_way', 'The rider has it'], on_the_way: ['delivered', 'It has been delivered'] };
@@ -28,7 +28,7 @@ export default async function OrderPage({ params }: { params: Promise<{ id: stri
   const ready = readyText(order);
 
   return (
-    <DashPage title={`${order.buyer.split(' ')[0]}’s order`} sub={`Order ${order.number}, ${order.area === 'Pickup' ? 'to pick up' : `going to ${order.area}`}.`}>
+    <DashPage title={`${order.buyer.split(' ')[0]}’s order`} sub={`Order ${order.number}, ${order.area === '' ? 'not paid yet' : order.area === 'Pickup' ? 'to pick up' : `going to ${order.area}`}.`}>
       <div className="cols">
         <div className="c7 stack">
           {at >= 0 && <Steps steps={PATH.map(([, now, done], i) => ({ big: i < at ? 'Done' : i === at ? 'Now' : i === at + 1 ? 'Next' : 'Later', small: i < at ? done : now, tone: i < at ? 'k' : i === at ? 'y' : undefined }))} />}
@@ -69,6 +69,20 @@ export default async function OrderPage({ params }: { params: Promise<{ id: stri
             <div className="row"><span className="face-tile">{order.buyer.slice(0, 2).toUpperCase()}</span><span className="grow"><b>{order.buyer}</b><span className="muted">{[order.address || order.area, order.phone].filter(Boolean).join(', ')}</span></span>{order.app && <AppIcon app={order.app} />}</div>
             {order.courier && <div className="row"><Icon name="bike" /><span className="grow"><b>{order.courier}</b><span className="muted">{order.rider_go_at ? 'Told to go. ' : order.rider_told_at ? 'Told to wait for the buyer. ' : ''}{shop.ahia_pays_courier ? 'Ahia pays them from this order' : 'You pay them yourself'}</span></span><b>{naira(order.delivery)}</b></div>}
           </section>
+          {order.status === 'on_the_way' && order.area !== 'Pickup' && (
+            <section className="card">
+              <h2>It came back?</h2>
+              <Form action={refused}>
+                <input type="hidden" name="id" value={order.id} />
+                <div className="pick tall">
+                  <label><input type="radio" name="whose" value="buyer" /><span><b>The buyer did not want it</b><em>{naira(order.goods_total)} can go back. The rider keeps {naira(order.delivery)}.</em></span></label>
+                  <label><input type="radio" name="whose" value="shop" /><span><b>We sent the wrong thing</b><em>{naira(order.goods_total + order.delivery)} goes back. You pay the rider.</em></span></label>
+                </div>
+                <label className="acts"><input type="checkbox" name="back" defaultChecked style={{ width: 24, height: 24 }} /> Put it back in stock</label>
+                <button className="btn soft">Save</button>
+              </Form>
+            </section>
+          )}
           {['paid', 'packed', 'on_the_way', 'delivered'].includes(order.status) && (
             <section className="card">
               <h2>Something wrong?</h2>

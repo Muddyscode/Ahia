@@ -68,6 +68,16 @@ function otherMethods() {
   return shared.ahiaMethods.ids;
 }
 
+const NAMES: [RegExp, string][] = [[/CARD/, 'Card'], [/BANK_TRANSFER/, 'bank transfer'], [/OPAY/, 'OPay'], [/USDT|CRYPTO/, 'USDT'], [/USDC|CRYPTO/, 'USDC']];
+/** "Card, bank transfer, USDT or USDC": only what our Bachs account really has. Null when Bachs does not say in time. */
+export async function payNames(): Promise<string | null> {
+  if (!BACHS_ON) return null;
+  const ids = await Promise.race([otherMethods(), new Promise<undefined>((r) => setTimeout(r, 1500))]);
+  if (!ids || ids.length === 0) return null;
+  const names = NAMES.filter(([x]) => x.test([...ids, 'NGN_BANK_TRANSFER'].join())).map(([, n]) => n);
+  return names.length > 1 ? `${names.slice(0, -1).join(', ')} or ${names.at(-1)}` : names[0][0].toUpperCase() + names[0].slice(1);
+}
+
 type Way = 'page' | 'transfer';
 const referenceOf = (orderId: string, way: Way) => (way === 'page' ? orderId : `${orderId}:transfer`);
 type Row = { minutes: number; outside_id: string | null; url: string | null; bank: Bank | null };

@@ -9,13 +9,13 @@ import { answer, passOn, tellNewArea, tellWaiting } from '@/lib/agent/answer';
 import { AGENT_ON } from '@/lib/agent/gemini';
 import { signOut } from '@/lib/auth';
 import { bachsTakes } from '@/lib/bachs';
-import { run } from '@/lib/db';
+import { all, run } from '@/lib/db';
 import { TEST_MODE } from '@/lib/env';
 import { readItem, saveItem } from '@/lib/items';
 import { NOT_YET, STATES } from '@/lib/delivery';
 import { naira, readMoney } from '@/lib/money';
 import { myShop, SHOP_COOKIE, shopsOf } from '@/lib/my-shop';
-import { keepOrder, refundOrder, sendOn } from '@/lib/order-moves';
+import { keepOrder, refundOrder, sendOn, refuseOrder } from '@/lib/order-moves';
 import { answerOwner, newLink, openChat } from '@/lib/owner/chat';
 import { REPORT_HOURS } from '@/lib/owner/rules';
 import { confirmPayment } from '@/lib/payments';
@@ -114,6 +114,43 @@ export async function addArea(_: Answer, d: FormData): Promise<Answer> {
   fresh();
   return { done: `${area} added.` };
 }
+/** The ready zones that the seller put a price on. The ones left empty are not theirs. */
+export async function addReady(_: Answer, d: FormData): Promise<Answer> {
+  const shop = await myShop();
+  const made: string[] = [];
+  const todo: [string, number, number | null][] = [];
+  for (let n = 0; d.has(`area${n}`) && n < 40; n++) {
+    const area = text(d, `area${n}`, 120);
+    if (!area || !text(d, `charge${n}`)) continue;
+    const charge = readMoney(text(d, `charge${n}`));
+    const low = text(d, `lowest${n}`) ? readMoney(text(d, `lowest${n}`)) : undefined;
+    if (charge === null || low === null) return { error: `Write the prices for ${area} in naira, such as 2,500.` };
+    if (low !== undefined && low > charge) return { error: `The lowest for ${area} cannot be more than the price.` };
+    todo.push([area, charge, low ?? null]);
+  }
+  if (!todo.length) return { error: 'Put your rider’s price on the zones you deliver to.' };
+  await all(async (q) => {
+    for (const [area, charge, low] of todo)
+      made.push((await q<{ id: string }>('insert into delivery_areas (shop_id, area, rider_id, charge, lowest) values ($1, $2, (select id from riders where id = $3 and shop_id = $1), $4, $5) returning id', [shop.id, area, text(d, 'rider') ? id(d, 'rider') : null, charge, low]))[0].id);
+  });
+  after(async () => { for (const a of made) await tellNewArea(shop.id, a); });
+  fresh();
+  return { done: todo.length === 1 ? 'One zone added.' : `${todo.length} zones added.` };
+}
+/** Another name, price, rider or time for a zone. Orders that are paid keep what they had. */
+export async function changeArea(_: Answer, d: FormData): Promise<Answer> {
+  const shop = await myShop();
+  const area = text(d, 'area', 120);
+  const charge = readMoney(text(d, 'charge'));
+  const low = text(d, 'lowest') ? readMoney(text(d, 'lowest')) : undefined;
+  if (!area) return { error: 'Which places are in this zone?' };
+  if (charge === null || low === null) return { error: 'Write the prices in naira, such as 2,500.' };
+  if (low !== undefined && low > charge) return { error: 'The lowest cannot be more than the price.' };
+  await run('update delivery_areas set area = $3, charge = $4, lowest = $5, takes = $6, rider_id = (select id from riders where id = $7 and shop_id = $1) where id = $2 and shop_id = $1',
+    [shop.id, id(d), area, charge, low ?? null, text(d, 'takes', 80), text(d, 'rider') ? id(d, 'rider') : null]);
+  fresh();
+  return { done: 'Saved.' };
+}
 export async function removeArea(d: FormData) {
   const shop = await myShop();
   await run('delete from delivery_areas where id = $2 and shop_id = $1', [shop.id, id(d)]);
@@ -181,6 +218,14 @@ export async function flip(d: FormData) {
 }
 
 /* ---------- teaching ---------- */
+export async function refused(_: Answer, d: FormData): Promise<Answer> {
+  const shop = await myShop();
+  const whose = text(d, 'whose');
+  if (whose !== 'buyer' && whose !== 'shop') return { error: 'Why did it come back?' };
+  if (!(await refuseOrder(shop.id, id(d), whose, d.has('back')))) return { error: 'This order is not on its way.' };
+  fresh();
+  return { done: 'Saved. Decide the refund under Refunds.' };
+}
 export async function teach(_: Answer, d: FormData): Promise<Answer> {
   const shop = await myShop();
   const reply = text(d, 'answer', 600);
@@ -309,7 +354,7 @@ export async function practiseAgain() {
 export async function payPractice(_: Answer, d: FormData): Promise<Answer> {
   const shop = await myShop();
   const [order] = await run<{ id: string; test: boolean }>(
-    `select o.id, o.test from orders o join chats c on c.id = o.chat_id where o.id = $1 and o.shop_id = $2 and o.test and c.app = 'try' and o.status = 'waiting' and o.hold_until > now()`, [id(d), shop.id]);
+    `select o.id, o.test from orders o join chats c on c.id = o.chat_id where o.id = $1 and o.shop_id = $2 and o.test and o.checkout_key is null and c.app = 'try' and o.status = 'waiting' and o.hold_until > now()`, [id(d), shop.id]);
   if (!order || bachsTakes(order)) return { error: 'This payment has closed. Ask for a new one in the chat.' };
   const chat = await confirmPayment(order.id);
   if (chat) await answer(chat, { pause: 0 });

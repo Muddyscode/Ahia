@@ -63,7 +63,7 @@ export const OLD_BUGS: OldBug[] = [
   { what: 'does not say that the money came in', file: buyer, find: "if (justPaid(v) && ", put: "if (!v.talk.length && " },
   { what: 'asks for the same money twice', file: buyer, find: 'if (paysAgain(v, o)) return', put: 'if (paysAgain(v, o) && !v.orders.length) return' },
   { what: 'charges again for goods already paid for, with the next order', file: buyer, find: 'if (paidFor) return', put: 'if (paidFor && !v.orders.length) return' },
-  { what: 'sends the pay button again after another question', file: buyer, find: 'const send_payment = out.send_payment && !(sent &&', put: 'const send_payment = out.send_payment && !(sent && out.reply === \'\' &&' },
+  { what: 'sends the pay button again after another question', file: buyer, find: 'const send_payment = out.send_payment && !(same_order && !again);', put: 'const send_payment = out.send_payment && !(same_order && !again && out.reply === \'\');' },
   { what: 'asks "Shall we send payment?" and sends nothing', file: buyer, find: 'if (!out?.reply || out.send_payment || !ASKS_TO_SEND', put: 'if (!out?.reply || !out.send_payment || !ASKS_TO_SEND' },
   { what: 'the old payment still works after a change of mind', file: answers, find: 'else if (changedOrder(v, o)) await releaseUnpaid(q, chat.id);', put: '' },
   { what: 'says it is on its way right after payment', file: buyer, find: "if (!v.orders.some((o) => ['packed'", put: "if (v.orders.some((o) => ['packed'" },
@@ -92,7 +92,7 @@ export const OLD_BUGS: OldBug[] = [
   /* ---------- delivery, confirming and money saved: guards that must not go, 1 January 2027 ---------- */
   { what: 'gives the lowest delivery price after the chances are gone', file: 'lib/delivery.ts', find: '(chancesLeft(c) ? lowOf(a) : null)', put: 'lowOf(a)' },
   { what: 'a chance is used up before anybody has paid', file: 'lib/chances.ts', find: " and o.chat_id <> $1)`;", put: ')`;' },
-  { what: 'spends a chance that the buyer was not asked about', file: moments, find: "if (out.send_payment && low !== null && typeof out.order?.use_chance !== 'boolean')", put: "if (out.send_payment && low === 1)" },
+  { what: 'spends a chance that the buyer was not asked about', file: moments, find: "if (out.send_payment && !v.checkout && low !== null && typeof out.order?.use_chance !== 'boolean')", put: "if (out.send_payment && low === 1)" },
   { what: 'tells the rider where the buyer lives before the buyer is ready', file: 'lib/riders.ts', find: 'going to ${j.area}.', put: 'going to ${j.address}.' },
   { what: 'writes to real riders before Michael says so', file: 'lib/riders.ts', find: ' and o.test and o.${mark} is null and o.area', put: ' and o.${mark} is null and o.area' },
   { what: 'sends the rider on a "not now"', file: 'lib/riders.ts', find: "(o.status = 'packed' and o.ready_at is not null or", put: "(o.status = 'packed' or" },
@@ -106,6 +106,19 @@ export const OLD_BUGS: OldBug[] = [
   { what: 'writes to buyers in the middle of the night', file: 'lib/clock.ts', find: 'hourInLagos(at) >= from && hourInLagos(at) < until', put: 'from < until' },
   { what: 'counts a trip as saved although the rider went', file: 'lib/saved.ts', find: " and not (o.status in ('on_the_way', 'delivered') and o.ready_at is null)", put: '' },
   { what: 'counts slow payers as fake payments', file: 'lib/saved.ts', find: "(p.paid_at > o.created_at or p.status = 'waiting')", put: "p.status = 'waiting'" },
+
+  /* ---------- the checkout page, zones and refused deliveries, 1 January 2027 ---------- */
+  { what: 'shows two ways to pay for one order', file: 'lib/telegram-api.ts', find: 'if (checkout) return void (await', put: 'if (checkout) void (await' },
+  { what: 'the switch starts on without Michael saying so', file: 'lib/delivery.ts', find: 'DELIVERY_STARTS_ON: boolean = false', put: 'DELIVERY_STARTS_ON: boolean = true' },
+  { what: 'a paid page still shows where the buyer lives', file: 'lib/checkout.ts', find: "const start: Choice = !said ?", put: "const start: Choice = !said && !o.id ?" },
+  { what: 'changes the total under an account that was already given', file: 'lib/checkout.ts', find: '      if (!asked) {', put: '      if (!asked || asked) {' },
+  { what: 'takes money for goods that went back on the shelf', file: 'lib/checkout.ts', find: "o.status = 'waiting' and o.hold_until > now() as open", put: "o.status = 'waiting' as open" },
+  { what: 'gives a low delivery price that is used up', file: 'lib/checkout.ts', find: 'area && c.useChance ? withChance(area, chances) : null', put: 'area && c.useChance ? lowOf(area) : null' },
+  { what: 'the chat puts an older address back', file: 'lib/checkout.ts', find: "|| $2::jsonb where id = $1`", put: "|| ($2::jsonb - 'address') where id = $1`" },
+  { what: 'sends the delivery money back after a refusal, though the rider went', file: 'lib/order-moves.ts', find: "case when o.refused = 'buyer' then 0 else o.delivery end as total", put: 'o.delivery as total' },
+  { what: 'a refused delivery gives the chance back', file: 'lib/chances.ts', find: "o.refused = 'buyer' or ", put: '' },
+  { what: 'refused goods go back on the shelf twice', file: 'lib/order-moves.ts', find: 'if (moved.length && back)', put: 'if (back)' },
+  { what: 'GRA is not found in "GRA, Rumuola"', file: buyer, find: 'flatWords(said).includes(flatWords(p))', put: '!p' },
 
   /* ---------- the code itself ---------- */
   { what: 'half an edit: something is used that is not there', file: buyerPrompt, find: 'export function takesNow(', put: 'export function takesLater(' },

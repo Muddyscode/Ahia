@@ -13,6 +13,8 @@ export type NewOrder = {
   gift: boolean; note: string; lines: Line[]; test: boolean;
   /** What delivery costs without a chance, whether one is used, and which paid plan it comes from. */
   deliveryFull?: number; chance?: boolean; planId?: string | null; riderId?: string | null;
+  /** Set when the buyer still has to choose on the checkout page, or has just chosen there. */
+  checkoutKey?: string; decided?: boolean;
 };
 
 async function take(q: Run, shopId: string, l: Omit<Line, 'price'>) {
@@ -31,9 +33,9 @@ export async function openOrder(q: Run, o: NewOrder) {
   if (!shop || shop.closed) throw new SoldOut();
   const goods = o.lines.reduce((t, l) => t + l.price * l.quantity, 0);
   const [order] = await q<{ id: string }>(
-    `insert into orders (number, shop_id, chat_id, buyer, phone, area, address, courier, gift, note, goods_total, delivery, ahia_fee, status, test, hold_until, delivery_full, chance, plan_id, rider_id)
-     values ((select coalesce(max(number), 1000) + 1 from orders where shop_id = $1), $1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, 'waiting', $13, now() + make_interval(mins => $14), $15, $16, $17, $18) returning id`,
-    [o.shopId, o.chatId, o.buyer, o.phone, o.area, o.address, o.courier, o.gift, o.note, goods, o.delivery, ahiaFee(goods), o.test, HOLD_MINUTES, o.deliveryFull ?? o.delivery, o.chance ?? false, o.planId ?? null, o.riderId ?? null]);
+    `insert into orders (number, shop_id, chat_id, buyer, phone, area, address, courier, gift, note, goods_total, delivery, ahia_fee, status, test, hold_until, delivery_full, chance, plan_id, rider_id, checkout_key, decided_at)
+     values ((select coalesce(max(number), 1000) + 1 from orders where shop_id = $1), $1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, 'waiting', $13, now() + make_interval(mins => $14), $15, $16, $17, $18, $19, case when $20 then now() end) returning id`,
+    [o.shopId, o.chatId, o.buyer, o.phone, o.area, o.address, o.courier, o.gift, o.note, goods, o.delivery, ahiaFee(goods), o.test, HOLD_MINUTES, o.deliveryFull ?? o.delivery, o.chance ?? false, o.planId ?? null, o.riderId ?? null, o.checkoutKey ?? null, o.decided ?? false]);
   for (const l of o.lines) {
     const item = await take(q, o.shopId, l);
     if (l.price < item.lowest) throw new Error('Below the lowest price');

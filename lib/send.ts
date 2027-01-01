@@ -2,16 +2,19 @@ import 'server-only';
 import { inPidgin } from './agent/rules';
 import { waysToPay } from './bachs';
 import { run } from './db';
+import { SITE_URL } from './env';
 import type { ToPay, Ways } from './pay-text';
 import { sendTelegram } from './telegram-api';
 
 /** What an open order needs to be paid, or null once its time is up. */
 export const toPay = async (orderId: string) =>
-  (await run<ToPay & { test: boolean }>(
-    `select o.goods_total + o.delivery as total, o.goods_total as goods, o.delivery, o.area, o.address, o.phone, o.test, trim(to_char(o.hold_until at time zone 'Africa/Lagos', 'FMHH12:MI am')) as until,
+  (await run<ToPay & { test: boolean; key: string | null }>(
+    `select o.goods_total + o.delivery as total, o.goods_total as goods, o.delivery, o.area, o.address, o.phone, o.test, o.checkout_key as key, trim(to_char(o.hold_until at time zone 'Africa/Lagos', 'FMHH12:MI am')) as until,
        (select json_agg(json_build_object('name', l.name, 'size', l.size, 'quantity', l.quantity)) from order_lines l where l.order_id = o.id) as lines
      from orders o where o.id = $1 and o.status = 'waiting' and o.hold_until > now()`, [orderId])).at(0) ?? null;
-export type Payment = { id: string; order: ToPay & { test: boolean }; ways: Ways | null };
+/** `checkout` is the page where the buyer chooses and pays. Nothing else is shown beside it, so nobody pays twice. */
+export type Payment = { id: string; order: ToPay & { test: boolean }; ways: Ways | null; checkout?: string };
+export const checkoutLink = (key: string) => `${SITE_URL}/checkout/${key}`;
 
 type Out = { id: string; body: string; chat_id: string; order_id: string | null; shown: string[]; app: string; app_user: string; shop_id: string; shop: string };
 
@@ -26,6 +29,8 @@ export async function deliver(messageId: string, soon = 4000) {
     const order = m.order_id ? await toPay(m.order_id) : null;
     if (!order) {
       if (m.app === 'tg') await sendTelegram(m, null);
+    } else if (order.key) {
+      if (m.app === 'tg') await sendTelegram(m, { id: m.order_id!, order, ways: null, checkout: checkoutLink(order.key) });
     } else {
       // Made before the message goes out, so everything needed to pay is already in it.
       const making = waysToPay(m.order_id!);

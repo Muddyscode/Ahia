@@ -47,7 +47,7 @@ await new Promise<void>((r) => bachs.listen(0, '127.0.0.1', r));
 
 const server = spawn(process.execPath, ['node_modules/next/dist/bin/next', 'start', '-p', String(port)], {
   stdio: ['ignore', 'ignore', 'inherit'],
-  env: { ...process.env, AHIA_TEST: '1', AHIA_TEST_DATA: mkdtempSync(path.join(tmpdir(), 'ahia-screens-')), ADMIN_PHONES: '+2348035550142', DATABASE_URL: '', TELEGRAM_BOT_TOKEN: '', BACHS_SECRET_KEY: 'sk_sandbox_fake', BACHS_API: `http://127.0.0.1:${(bachs.address() as AddressInfo).port}`, GEMINI_API_KEY: 'fake', GEMINI_API: `http://127.0.0.1:${(google.address() as AddressInfo).port}` },
+  env: { ...process.env, AHIA_TEST: '1', SITE_URL: site, AHIA_TEST_DATA: mkdtempSync(path.join(tmpdir(), 'ahia-screens-')), ADMIN_PHONES: '+2348035550142', DATABASE_URL: '', TELEGRAM_BOT_TOKEN: '', BACHS_SECRET_KEY: 'sk_sandbox_fake', BACHS_API: `http://127.0.0.1:${(bachs.address() as AddressInfo).port}`, GEMINI_API_KEY: 'fake', GEMINI_API: `http://127.0.0.1:${(google.address() as AddressInfo).port}` },
 });
 
 const bad: string[] = [];
@@ -73,10 +73,10 @@ const sticksOut = (p: Page) => p.evaluate(() => {
 });
 /** It has to feel like the real thing, so no page may talk about tests or pretending. */
 const NOT_REAL = /\b(tests?|testing|pretend\w*|sandbox|no (real )?money moves)\b/i;
-const look = async (name: string) => {
-  const found = NOT_REAL.exec((await page.innerText('body')).replaceAll('Test Bank', ''))?.[0];
+const look = async (name: string, page_ = page) => {
+  const found = NOT_REAL.exec((await page_.innerText('body')).replaceAll('Test Bank', ''))?.[0];
   if (found) bad.push(`${name} says “${found}”. Buyers and sellers should not be told that this is a test.`);
-  for (const what of await sticksOut(page)) bad.push(`${name} does not fit a phone ${PHONE.width} wide: ${what}`);
+  for (const what of await sticksOut(page_)) bad.push(`${name} does not fit a phone ${PHONE.width} wide: ${what}`);
 };
 
 /** Every page, as /dashboard/orders/[id]. */
@@ -138,7 +138,7 @@ try {
   await page.fill('[name=name]', 'Kunle');
   await page.click('text=Add rider');
   await page.waitForSelector('[name=rider] option:text("Kunle")', { state: 'attached' });
-  await page.fill('[name=area]', 'Lagos mainland, Ikeja and Surulere');
+  await page.fill('form:has(button:text("Add it")) [name=area]', 'Lagos mainland, Ikeja and Surulere');
   await page.fill('[name=charge]', '2500');
   await page.fill('[name=takes]', 'Same day if paid before 2pm, otherwise next day');
   await page.click('text=Add it');
@@ -160,25 +160,47 @@ try {
   await page.fill('[name=body]', 'One pair of 43 to 5 Allen Avenue, 08030001111');
   await page.keyboard.press('Enter');
 
-  /* The order and the account are in the chat itself. The other ways to pay open beside it, and the chat hears about the money by itself. */
-  await page.waitForSelector('text=Transfer ₦22,843 to');
-  await look('/dashboard/try, with a payment to make');
-  await page.context().route('https://checkout.example/**', (r) => {
+  /* The goods are in the chat. Delivery and the money are on a page of their own, which hears about the payment by itself. */
+  await page.waitForSelector('.to-pay >> text=Check out');
+  await look('/dashboard/try, with a checkout');
+  const opens = page.context().waitForEvent('page');
+  await page.click('.to-pay >> text=Check out');
+  const out = await opens;
+  out.on('pageerror', (e) => bad.push(`${out.url()}: ${e.message}`));
+  await out.waitForSelector('text=Deliver it to me');
+  await look('/checkout, delivery', out);
+  const onoff = out.locator('.onoff');
+  if (await onoff.count()) {
+    await onoff.click();
+    await out.waitForSelector('text=Where will you pick it up?');
+    await look('/checkout, pickup', out);
+    await onoff.click();
+  }
+  await out.selectOption('select', { label: 'Ikeja' });
+  await look('/checkout, with a place', out);
+  await out.click('button:has-text("Pay ₦22,500")');
+  await out.waitForSelector('text=₦22,843');
+  await look('/checkout, with a payment to make', out);
+  await out.context().route('https://checkout.example/**', (r) => {
     const id = r.request().url().split('/').at(-1)!;
     sessions.set(id, { ...sessions.get(id), status: 'completed', payment_status: 'succeeded', charge: { payment_id: 'pay_1', status: 'succeeded', payment_method: 'NGN_CARD', currency: 'NGN', amount: '22500.00', amount_paid: '22500.00', fees: { amount: '450.00' }, merchant_bears_cost: true } });
     return r.fulfill({ contentType: 'text/html', body: 'Paid' });
   });
-  const beside = page.context().waitForEvent('page');
-  await page.click('a:has-text("Card, OPay or another way")');
+  const beside = out.context().waitForEvent('page');
+  await out.click('a:has-text("Card, OPay or another way")');
   // Closed too soon, the page never loads and nothing is paid.
   const other = await beside;
   await other.waitForSelector('text=Paid');
   await other.close();
+  await out.waitForSelector('text=Paid ₦22,500');
+  await look('/checkout, paid', out);
+  const checkout = new URL(out.url()).pathname;
+  await out.close();
   await page.waitForSelector('text=Bachs confirmed ₦22,500');
   await page.waitForSelector('.to-pay', { state: 'detached' });
 
   /* Every page without a [part], then whatever they link to. */
-  const queue = [...pages.filter((r) => !r.includes('[')), '/shop/ziva-wears'];
+  const queue = [...pages.filter((r) => !r.includes('[')), '/shop/ziva-wears', checkout];
   const seen = new Set<string>();
   const covered = new Set<string>();
   for (let at = queue.shift(); at; at = queue.shift()) {

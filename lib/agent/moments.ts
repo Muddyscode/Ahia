@@ -90,7 +90,7 @@ export function checkMoments(v: View, out: Answered): string[] {
       .flatMap((s) => [...s.matchAll(/₦\s?([\d,]+)|\b(\d+(?:\.\d+)?)k\b/gi)].map((m) => (m[1] ? Number(m[1].replaceAll(',', '')) : Number(m[2]) * 1000)))
       .find((n) => n < a.charge && n > 0 && n !== low && !goods.includes(n) && !(others.includes(n) && v.areas.length > 1 && n !== a.lowest));
     if (told !== undefined) bad.push(`delivery to ${a.area} is ${naira(a.charge)}${low === null ? '' : `, or ${naira(low)} with one of their chances`}, not ${naira(told)}`);
-    if (out.send_payment && low !== null && typeof out.order?.use_chance !== 'boolean') bad.push(`ask first whether they want to use one of their chances, which makes delivery ${naira(low)} instead of ${naira(a.charge)}; leave send_payment false`);
+    if (out.send_payment && !v.checkout && low !== null && typeof out.order?.use_chance !== 'boolean') bad.push(`ask first whether they want to use one of their chances, which makes delivery ${naira(low)} instead of ${naira(a.charge)}; leave send_payment false`);
   }
   if (out.receive?.now && !saysReady(said) && NOT_NOW.test(said)) bad.push('they did not say that they can receive it now, so set receive.now to false and put their words about the time in when');
   const packed = v.orders.some((o) => o.status === 'packed') && !v.orders.some((o) => o.status === 'on_the_way' || o.status === 'delivered');
@@ -104,11 +104,12 @@ export function sayMoments(v: View, out: Answered): Answered {
   const pidgin = inPidgin(v.talk);
   const a = areaOf(v, out.order);
   if (out.more_chances === 'ask' && a) {
+    const [now, low, more] = [naira(a.charge), naira(lowOf(a) ?? a.charge), planAdds(chancesOf(v))];
     return { ...out, reply: pidgin
-      ? `You don use your ${CHANCES} delivery chances for this month, so delivery na ${naira(a.charge)}. ${naira(PLAN.price)} go make am ${PLAN.total} a month, so you go get ${planAdds(chancesOf(v))} more for ${PLAN.days} days, for any shop wey dey use Ahia. With am, this one go be ${naira(lowOf(a) ?? a.charge)}. You want am?`
-      : `You have used your ${CHANCES} delivery chances for this month, so delivery stays at ${naira(a.charge)}. ${naira(PLAN.price)} makes it ${PLAN.total} a month, so you get ${planAdds(chancesOf(v))} more for ${PLAN.days} days, in any shop on Ahia. With one, this delivery is ${naira(lowOf(a) ?? a.charge)}. Do you want that?` };
+      ? `You don use your low prices for this month, so delivery na ${now}. ${naira(PLAN.price)} go give you ${more} more for ${PLAN.days} days, and this one go be ${low}. You want am?`
+      : `You have used your low prices for this month, so delivery is ${now}. ${naira(PLAN.price)} gives you ${more} more for ${PLAN.days} days, and this one becomes ${low}. Do you want that?` };
   }
-  if (out.more_chances === 'yes') return { ...out, send_payment: false, reply: pidgin ? `Oya. Pay ${naira(PLAN.price)} here, and your new chances go start once e enter.` : `Here you go. Pay ${naira(PLAN.price)} here, and your new chances start as soon as it comes in.` };
+  if (out.more_chances === 'yes') return { ...out, send_payment: false, reply: pidgin ? `Oya. Pay ${naira(PLAN.price)} here, and your low prices go start once e enter.` : `Here you go. Pay ${naira(PLAN.price)} here, and your low prices start as soon as it comes in.` };
   return out;
 }
 

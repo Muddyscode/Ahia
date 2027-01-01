@@ -32,7 +32,7 @@
 .between { display: flex; justify-content: space-between; gap: 14px; align-items: center; flex-wrap: wrap; }
 .big { overflow-wrap: anywhere; }
 .sum { font: 400 clamp(54px, 6vw, 84px) / 1.1 var(--big); }
-.say { font-weight: 600; overflow-wrap: anywhere; } .say.bad { color: #a11a12; } .night .say.bad { color: #ff9a8f; }
+.say { font-weight: 600; } .say.bad { color: #a11a12; } .night .say.bad { color: #ff9a8f; }
 .pick { display: flex; flex-wrap: wrap; gap: 8px; }
 .pick label { cursor: pointer; }
 .pick input { position: absolute; opacity: 0; width: 1px; height: 1px; }

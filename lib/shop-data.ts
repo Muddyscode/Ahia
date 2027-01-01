@@ -18,7 +18,7 @@ export type ItemRow = { id: string; name: string; about: string; price: number; 
 export type OrderRow = {
   id: string; number: number; buyer: string; phone: string; area: string; address: string; courier: string; gift: boolean;
   goods_total: number; delivery: number; ahia_fee: number; payment_charge: number; status: OrderStatus; refund_reason: string; note: string;
-  chat_id: string | null; test: boolean; paid_at: Date | null; ready_asked_at: Date | null; ready_again_at: Date | null; ready_times: number; ready_at: Date | null; ready_note: string; held_at: Date | null; chance: boolean; delivery_full: number; rider_told_at: Date | null; rider_go_at: Date | null; app: AppKey | null; by_bachs: boolean; method: string | null; twice: boolean; twice_paid: number | null;
+  chat_id: string | null; test: boolean; paid_at: Date | null; ready_asked_at: Date | null; ready_again_at: Date | null; ready_times: number; ready_at: Date | null; ready_note: string; held_at: Date | null; chance: boolean; delivery_full: number; refused: 'buyer' | 'shop' | null; rider_told_at: Date | null; rider_go_at: Date | null; app: AppKey | null; by_bachs: boolean; method: string | null; twice: boolean; twice_paid: number | null;
   lines: { name: string; size: string; quantity: number; price: number; item_id: string; photo: string | null }[];
 };
 /** A zone. `lowest` is the least the rider takes, and what a chance brings the price down to. Null when the charge is fixed. */

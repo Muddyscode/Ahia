@@ -1,7 +1,7 @@
 import 'server-only';
 import { run } from './db';
 import { TEST_MODE } from './env';
-import { otherWays, payText } from './pay-text';
+import { checkoutText, otherWays, payText } from './pay-text';
 import type { Payment } from './send';
 
 const BASE = process.env.TELEGRAM_API ?? 'https://api.telegram.org';
@@ -53,7 +53,8 @@ export async function sendTelegram(m: { body: string; order_id: string | null; s
   const [person] = await run<{ shop_id: string }>('select shop_id from telegram_people where person = $1', [m.app_user]);
   const text = person && person.shop_id !== m.shop_id ? `${m.shop}: ${m.body}`.trim() : m.body;
   if (!payment) return void (await telegram('sendMessage', { chat_id: m.app_user, text }));
-  const { order, ways, id } = payment;
+  const { order, ways, id, checkout } = payment;
+  if (checkout) return void (await telegram('sendMessage', { chat_id: m.app_user, text: [text, checkoutText(order)].filter(Boolean).join('\n\n'), reply_markup: { inline_keyboard: [[{ text: 'Check out', web_app: { url: checkout } }]] } }));
   if (!ways && !(TEST_MODE && order.test)) throw new Error('There is no way to pay for this order');
   const buttons = [
     ...(ways?.bank ? [{ text: 'Copy the account number', copy_text: { text: ways.bank.account_number } }] : []),

@@ -11,8 +11,8 @@ import { telegram } from './telegram-api';
 const MONTH = `date_trunc('month', now() at time zone 'Africa/Lagos') at time zone 'Africa/Lagos'`;
 type Person = { app: string; app_user: string };
 
-/** A delivery at the lowest price uses its chance when it is paid. If the money goes back, so does the chance. Another open order holds one. */
-const USED = `o.chance and (o.status not in ('waiting', 'cancelled', 'refunded') or o.status = 'waiting' and o.hold_until > now() and o.chat_id <> $1)`;
+/** A delivery at the lowest price uses its chance when it is paid. If the money goes back, so does the chance, unless the rider went there and the buyer refused it. Another open order holds one. */
+const USED = `o.chance and (o.status not in ('waiting', 'cancelled', 'refunded') or o.refused = 'buyer' or o.status = 'waiting' and o.hold_until > now() and o.chat_id <> $1)`;
 
 /** How often one buyer may still have delivery at the lowest price. */
 export async function chancesFor(chatId: string, shopId: string, person: Person): Promise<{ chances: Chances; planId: string | null }> {
@@ -52,7 +52,7 @@ export async function settlePlan(planId: string) {
   const p = await all(async (q) => (await q<{ chat_id: string | null; extra: number; until: string }>(
     `update chance_plans set paid_at = now(), ends_at = now() + make_interval(days => days) where id = $1 and paid_at is null
      returning chat_id, extra, trim(to_char((now() + make_interval(days => days)) at time zone 'Africa/Lagos', 'FMDD FMMonth')) as until`, [planId]))[0]);
-  if (p?.chat_id) await sayToBuyer(p.chat_id, `Your payment is in, thank you. You have ${p.extra} more delivery chances until ${p.until}. Each one gives you delivery at the lower price. Should we use one for this order?`);
+  if (p?.chat_id) await sayToBuyer(p.chat_id, `Your payment is in, thank you. You have ${p.extra} more low delivery prices until ${p.until}. Should we use one now?`);
   return Boolean(p);
 }
 

@@ -169,7 +169,7 @@ test('after three chances the normal price stands, and more are offered only whe
   assert.match(p[0], /- Lekki: delivery ₦3,000\. They have used their 3 chances this month/);
   assert.match(p[1], /delivery to Lekki is ₦3,000, not ₦2,000/);
   await b.say('ah, reduce the delivery', { reply: 'Hmm.', order: s.order() });
-  assert.equal(b.last().text, 'You have used your 3 delivery chances for this month, so delivery stays at ₦3,000. ₦1,500 makes it 10 a month, so you get 7 more for 30 days, in any shop on Ahia. With one, this delivery is ₦2,000. Do you want that?');
+  assert.equal(b.last().text, 'You have used your low prices for this month, so delivery is ₦3,000. ₦1,500 gives you 7 more for 30 days, and this one becomes ₦2,000. Do you want that?');
   await b.say('no thanks', { reply: 'No problem.' });
   await b.say('but reduce the delivery na', { reply: 'Delivery stays at ₦3,000.' });
   assert.equal(b.last().text, 'Delivery stays at ₦3,000.', 'it is offered once');
@@ -190,7 +190,7 @@ test('a subscriber has ten chances a month in all, paid for once and good in eve
   await (await s.tap(999, button.callback_data!))!();
   assert.doesNotMatch(b.last().text, /payment is in/, 'only the buyer can pay');
   await (await s.tap(88005, button.callback_data!))!();
-  assert.match(b.last().text, /^Your payment is in, thank you\. You have 7 more delivery chances until \d+ \w+\./);
+  assert.match(b.last().text, /^Your payment is in, thank you\. You have 7 more low delivery prices until \d+ \w+\./);
   assert.equal(await settlePlan(button.callback_data!.slice(5)), false, 'the same payment twice counts once');
 
   const o = await buys(s, b, true, 'Ajah', 'Delivery to Ajah is ₦4,000, or ₦3,000 with a chance. Use one?');
@@ -511,6 +511,6 @@ test('the words about a new price are short, and in Pidgin only for those who wr
   const chances = { used: 3, month: 3, extra: 0, plan: 'can' as const };
   const draft = { area: 'Lekki' };
   const say = (v: View) => sayMoments(v, { reply: 'x', more_chances: 'ask' }).reply;
-  assert.match(say(view({ chances, draft }, ['buyer', 'abeg reduce am, una delivery too cost'], ['buyer', 'wetin una fit do'])), /^You don use your 3 delivery chances.*You want am\?$/);
-  assert.match(say(view({ chances, draft }, ['buyer', 'please reduce the delivery'])), /^You have used your 3 delivery chances.*Do you want that\?$/);
+  assert.match(say(view({ chances, draft }, ['buyer', 'abeg reduce am, una delivery too cost'], ['buyer', 'wetin una fit do'])), /^You don use your low prices.*You want am\?$/);
+  assert.match(say(view({ chances, draft }, ['buyer', 'please reduce the delivery'])), /^You have used your low prices.*Do you want that\?$/);
 });

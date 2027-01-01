@@ -15,5 +15,7 @@ const NEXT: Partial<Record<OrderStatus, OrderStatus[]>> = {
 };
 /** The statuses an order may be in just before it moves to `to`. */
 export const before = (to: OrderStatus) => (Object.keys(NEXT) as OrderStatus[]).filter((from) => NEXT[from]!.includes(to));
+/** What goes back to the buyer. When they refused it at the door themselves, the rider keeps the delivery money. */
+export const refundOf = (o: { goods_total: number; delivery: number; refused?: 'buyer' | 'shop' | null }) => o.goods_total + (o.refused === 'buyer' ? 0 : o.delivery);
 /** Orders whose money came in and stayed in. */
 export const COUNTED: OrderStatus[] = ['paid', 'packed', 'on_the_way', 'delivered', 'refund_asked'];

@@ -1,8 +1,9 @@
 import 'server-only';
+import { randomBytes } from 'node:crypto';
 import type { AppKey } from '@/components/icons';
 import { chancesFor, offerPlan, sendPlan } from '@/lib/chances';
 import { all, run } from '@/lib/db';
-import { TEST_MODE } from '@/lib/env';
+import { checkoutOn, TEST_MODE } from '@/lib/env';
 import { CHANCES } from '@/lib/delivery';
 import { isLeaver, keepReason } from '@/lib/leavers';
 import { naira } from '@/lib/money';
@@ -30,7 +31,7 @@ async function look(chat: ChatRow): Promise<{ view: View; last: Message | undefi
     run<{ question: string; answer: string }>('select question, answer from lessons where shop_id = $1 and answer is not null order by created_at', [chat.shop_id]),
     run<{ question: string }>('select l.question from lessons l join lesson_chats c on c.lesson_id = l.id where c.chat_id = $1 and l.answer is null', [chat.id]),
     run<View['orders'][number]>(
-      `select o.number, o.status, o.area, o.address, o.phone, o.paid_at, o.goods_total + o.delivery as total,
+      `select o.number, o.status, o.area, o.address, o.phone, o.paid_at, o.goods_total + o.delivery as total, o.goods_total as goods,
          case when o.ready_asked_at is null or o.status <> 'packed' then null when o.ready_at is not null then 'yes' when o.ready_note <> '' then 'later' else 'asked' end as ready,
          (select json_agg(json_build_object('name', l.name, 'size', l.size, 'quantity', l.quantity)) from order_lines l where l.order_id = o.id) as lines
        from orders o where o.chat_id = $1 and o.status <> 'cancelled' order by o.created_at desc limit 5`, [chat.id]),
@@ -49,7 +50,7 @@ async function look(chat: ChatRow): Promise<{ view: View; last: Message | undefi
   const names = new Map(items.map((i) => [i.id, i.name]));
   return {
     view: {
-      shop, items, areas, pickups, chances: mine.chances, leaver, lessons, asked: asked.map((a) => a.question), orders, waits: waits.map((w) => w.what), haggle: chat.haggle, draft: chat.draft,
+      shop, items, areas, pickups, checkout: checkoutOn(chat.app), chances: mine.chances, leaver, lessons, asked: asked.map((a) => a.question), orders, waits: waits.map((w) => w.what), haggle: chat.haggle, draft: chat.draft,
       talk: talk.map((m) => ({ who: m.who, body: m.body, shown: m.shown.map((id) => names.get(id) ?? 'an item we no longer sell') })),
     },
     last: talk.at(-1),
@@ -69,7 +70,12 @@ function save(chat: ChatRow, v: View, out: Answered, seen: string, planId: strin
       const area = v.areas.find((a) => a.area === o.area);
       const delivery = deliveryOf(v, o);
       const chance = Boolean(area && delivery < area.charge);
-      orderId = await openOrder(q, {
+      orderId = await openOrder(q, v.checkout ? {
+        // Only the goods are settled. The rest is the buyer's to choose on the page, which starts with what they told us here.
+        shopId: v.shop.id, chatId: chat.id, buyer: String(o.buyer_name || chat.buyer || 'Buyer').slice(0, 60), phone: '', area: '', address: '', courier: '', delivery: 0,
+        gift: Boolean(o.gift), note: [o.when, o.note].filter(Boolean).join('. ').slice(0, 300), checkoutKey: randomBytes(18).toString('base64url'),
+        lines: o.items!.map((l) => ({ itemId: byCode(v, l.id)!.id, size: l.option || 'one', quantity: l.qty, price: l.unit_price })), test: TEST_MODE || chat.app === 'try',
+      } : {
         shopId: v.shop.id, chatId: chat.id, buyer: String(o.buyer_name || chat.buyer || 'Buyer').slice(0, 60), phone: String(o.phone).slice(0, 20),
         area: area?.area ?? 'Pickup', address: area ? addressOf(o) : pickupsOf(v).find((p) => p.area === o.area)?.where ?? '',
         courier: area?.courier ?? '', delivery, deliveryFull: area?.charge ?? 0, riderId: area?.rider_id, chance,

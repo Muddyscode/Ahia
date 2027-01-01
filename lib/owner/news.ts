@@ -2,6 +2,7 @@ import 'server-only';
 import { MOST_TRIES, tryStuck } from '@/lib/agent/answer';
 import { all, run } from '@/lib/db';
 import { naira } from '@/lib/money';
+import { refundOf } from '@/lib/orders';
 import { askLeavers } from '@/lib/leavers';
 import { followReady } from '@/lib/ready';
 import { tellRiders } from '@/lib/riders';
@@ -54,7 +55,7 @@ export async function alerts(ownerId: string) {
   for (const d of shops) {
     const from = many ? `${d.shop.name}: ` : '';
     for (const l of d.lessons) if (!l.answer) found.push([`question:${l.id}`, `${from}a buyer is waiting for an answer. “${l.question}” What should I tell them?`]);
-    for (const o of d.orders) if (o.status === 'refund_asked') found.push([`refund:${o.id}:${o.refund_reason}`, `${from}order ${o.number} needs a refund decision: ${naira(o.goods_total + o.delivery)} for ${o.buyer}.${o.refund_reason ? ` “${o.refund_reason}”` : ''} Should I send it back?`]);
+    for (const o of d.orders) if (o.status === 'refund_asked') found.push([`refund:${o.id}:${o.refund_reason}`, `${from}order ${o.number} needs a refund decision: ${naira(refundOf(o))} for ${o.buyer}.${o.refused === 'buyer' ? ` The ${naira(o.delivery)} for delivery stays with the rider.` : ''}${o.refund_reason ? ` “${o.refund_reason}”` : ''} Should I send it back?`]);
     for (const o of d.orders) if (o.twice) found.push([`twice:${o.id}`, `${from}${o.buyer} paid twice for order ${o.number}, and Bachs cannot send the second ${naira(o.twice_paid ?? o.goods_total + o.delivery)} back by itself. Please return it to them.`]);
     for (const o of d.orders) if (o.status === 'packed' && o.ready_asked_at) {
       if (o.ready_at) found.push([`ready:${o.id}`, `${from}${o.buyer} can receive order ${o.number} now. The rider can go.`]);

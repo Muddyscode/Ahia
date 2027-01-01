@@ -40,7 +40,7 @@ export async function receive(u: Update): Promise<Later> {
     const order = /^pay:([0-9a-f-]{36})$/.exec(data ?? '')?.[1];
     // Stands in for Bachs while there is no key, and only for the person the order belongs to.
     const [mine] = TEST_MODE && !BACHS_ON && order
-      ? await run(`select 1 from orders o join chats c on c.id = o.chat_id where o.id = $1 and o.test and c.app = 'tg' and c.app_user = $2`, [order, String(from.id)]) : [];
+      ? await run(`select 1 from orders o join chats c on c.id = o.chat_id where o.id = $1 and o.test and o.checkout_key is null and c.app = 'tg' and c.app_user = $2`, [order, String(from.id)]) : [];
     const chat = mine ? await confirmPayment(order!) : null;
     return async () => {
       await telegram('answerCallbackQuery', { callback_query_id: id, text: chat ? 'Payment received' : 'This payment is no longer open' }).catch(() => {});

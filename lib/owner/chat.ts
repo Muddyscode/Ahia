@@ -5,6 +5,7 @@ import { askForOwner } from '@/lib/agent/gemini';
 import { all, run, type Run } from '@/lib/db';
 import { naira } from '@/lib/money';
 import { cancelOrder, keepOrder, refundOrder, sendOn } from '@/lib/order-moves';
+import { refundOf } from '@/lib/orders';
 import { areasOf, itemsOf, lessonsOf, ordersOf, today, yoursOf, type ShopRow } from '@/lib/shop-data';
 import { telegram } from '@/lib/telegram-api';
 import { report } from './news';
@@ -192,7 +193,7 @@ async function apply(q: Run, v: OwnerView, c: Change): Promise<{ line: string; l
 /** The question before a change that needs a second yes. The amounts come from the records, never from the model. */
 function askFirst(v: OwnerView, c: Change) {
   const { item, order } = find(v, c);
-  if (c.type === 'refund') return `send ${naira(totalOf(order!))} back to ${who(order!)} for order ${order!.number} (${order!.lines.map((l) => l.name + (l.size === 'one' ? '' : `, ${l.size}`)).join(' and ')})`;
+  if (c.type === 'refund') return `send ${naira(refundOf(order!))} back to ${who(order!)} for order ${order!.number} (${order!.lines.map((l) => l.name + (l.size === 'one' ? '' : `, ${l.size}`)).join(' and ')})`;
   if (c.type === 'remove_item') return `take ${item!.name} out of your shop`;
   return c.type === 'price' ? `change ${item!.name} from ${naira(item!.price)} to ${naira(newPrice(item!.price, c))}` : `let buyers bargain ${item!.name} down to ${naira(newPrice(item!.lowest, c))}`;
 }
