@@ -1,11 +1,14 @@
+import { naira } from '@/lib/money';
+import { SAMPLE } from '@/lib/sample';
+
 const ASKED: [string, string?][] = [['How much last?'], ['E still dey?'], ['Eló ni?', 'yo'], ['Ego ole?', 'ig'], ['Nawa ne?', 'ha'], ['You dey open?']];
 
 /** One evening, told from both sides. */
 const EVENING: { at: string; you?: string; shop?: string; sum?: string }[] = [
   { at: '7:05 PM', you: 'You lock up and go.' },
-  { at: '7:14 PM', shop: 'Slippers, sold.', sum: '₦18,500' },
+  { at: '7:14 PM', shop: 'Slippers, sold.', sum: naira(SAMPLE.slippers.deal) },
   { at: '8:20 PM', you: 'You’re beside her.' },
-  { at: '8:42 PM', shop: 'Adire shirt, sold.', sum: '₦14,500' },
+  { at: '8:42 PM', shop: 'Adire shirt, sold.', sum: naira(SAMPLE.adire.deal) },
   { at: '10:10 PM', you: 'She’s fine. So is your shop.' },
 ];
 
