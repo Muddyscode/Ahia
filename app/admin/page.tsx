@@ -32,7 +32,7 @@ export default async function Overview() {
       </div>
       <section className="card">
         <h2>More delivery chances, last 30 days</h2>
-        <div className="pair"><span>Buyers who were offered {PLAN.extra} more for {naira(PLAN.price)}</span><b>{plans.offered}</b></div>
+        <div className="pair"><span>Buyers who were offered {PLAN.total} a month for {naira(PLAN.price)}</span><b>{plans.offered}</b></div>
         <div className="pair"><span>Said yes</span><b>{plans.yes}</b></div>
         <div className="pair"><span>Paid</span><b>{plans.paid}</b></div>
         <div className="pair"><span>Did not pay, but still bought</span><b>{plans.stayed}</b></div>

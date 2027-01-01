@@ -93,14 +93,15 @@ async function packed(s: Shop, b: Buyer, more: object = {}) {
 }
 
 test('a chance is one delivery at the rider’s lowest price, and nothing in between', async () => {
-  const { chancesLeft, lowOf, planHelps, withChance } = await import('../lib/delivery');
+  const { chancesLeft, lowOf, planAdds, planHelps, withChance } = await import('../lib/delivery');
   const a = { id: '', area: 'Lekki', courier: '', charge: 4000, lowest: 3000, takes: '' };
-  const c = (used: number, extra = 0, plan: 'can' | null = null) => ({ used, extra, plan });
+  const c = (used: number, extra = 0, plan: 'can' | 'paid' | null = null, month = used) => ({ used, month, extra, plan });
   assert.deepEqual([0, 1, 2, 3].map((used) => withChance(a, c(used))), [3000, 3000, 3000, null]);
-  assert.equal(withChance(a, c(3, 10)), 3000, 'a paid chance does the same');
-  assert.equal(chancesLeft(c(1, 10)), 12);
+  assert.equal(withChance(a, c(3, 7, 'paid')), 3000, 'a paid chance does the same');
+  assert.deepEqual([chancesLeft(c(3, 7, 'paid')), chancesLeft(c(0, 7, 'paid')), chancesLeft(c(0, 4, 'paid', 9)), chancesLeft(c(0, 0, 'paid', 10))], [7, 10, 1, 0], 'ten a month in all, in every shop together');
+  assert.deepEqual([planAdds(c(3)), planAdds(c(3, 0, 'can', 8))], [7, 2]);
   assert.deepEqual([lowOf({ ...a, lowest: null }), lowOf({ ...a, lowest: 4000 })], [null, null]);
-  assert.deepEqual([planHelps(a, c(3, 0, 'can')), planHelps(a, c(2, 0, 'can')), planHelps({ ...a, lowest: null }, c(3, 0, 'can'))], [true, false, false], 'nobody pays for chances that cannot lower the price');
+  assert.deepEqual([planHelps(a, c(3, 0, 'can')), planHelps(a, c(2, 0, 'can')), planHelps({ ...a, lowest: null }, c(3, 0, 'can')), planHelps({ ...a, lowest: 3900 }, c(3, 0, 'can')), planHelps(a, c(3, 0, 'can', 9))], [true, false, false, false, false], 'nobody pays for chances that save them less than they cost');
 });
 
 const TWO_PRICES = 'Delivery to Lekki is ₦3,000, or ₦2,000 if you use 1 of your 3 chances this month. Use one?';
@@ -167,7 +168,7 @@ test('after three chances the normal price stands, and more are offered only whe
   assert.match(p[0], /- Lekki: delivery ₦3,000\. They have used their 3 chances this month/);
   assert.match(p[1], /delivery to Lekki is ₦3,000, not ₦2,000/);
   await b.say('ah, reduce the delivery', { reply: 'Hmm.', order: s.order() });
-  assert.equal(b.last().text, 'You have used your 3 delivery chances for this month, so delivery stays at ₦3,000. ₦1,500 gives you 10 more for 30 days, in any shop on Ahia. With one, this delivery is ₦2,000. Do you want that?');
+  assert.equal(b.last().text, 'You have used your 3 delivery chances for this month, so delivery stays at ₦3,000. ₦1,500 makes it 10 a month, so you get 7 more for 30 days, in any shop on Ahia. With one, this delivery is ₦2,000. Do you want that?');
   await b.say('no thanks', { reply: 'No problem.' });
   await b.say('but reduce the delivery na', { reply: 'Delivery stays at ₦3,000.' });
   assert.equal(b.last().text, 'Delivery stays at ₦3,000.', 'it is offered once');
@@ -175,7 +176,7 @@ test('after three chances the normal price stands, and more are offered only whe
   assert.deepEqual((await run<{ delivery: number; chance: boolean }>(`select delivery, chance from orders where chat_id = $1 and status = 'waiting'`, [b.id])), [{ delivery: 1500, chance: false }]);
 });
 
-test('ten more chances are paid for once, work in every shop, and run out', async () => {
+test('a subscriber has ten chances a month in all, paid for once and good in every shop', async () => {
   const s = await shop();
   const { run, settlePlan, planCounts } = await load();
   const b = await s.buyer(5);
@@ -188,17 +189,21 @@ test('ten more chances are paid for once, work in every shop, and run out', asyn
   await (await s.tap(999, button.callback_data!))!();
   assert.doesNotMatch(b.last().text, /payment is in/, 'only the buyer can pay');
   await (await s.tap(5, button.callback_data!))!();
-  assert.match(b.last().text, /^Your payment is in, thank you\. You have 10 more delivery chances until \d+ \w+\./);
+  assert.match(b.last().text, /^Your payment is in, thank you\. You have 7 more delivery chances until \d+ \w+\./);
   assert.equal(await settlePlan(button.callback_data!.slice(5)), false, 'the same payment twice counts once');
 
   const o = await buys(s, b, true, 'Ajah', 'Delivery to Ajah is ₦4,000, or ₦3,000 with a chance. Use one?');
   assert.deepEqual([o.delivery, o.plan_id], [3000, button.callback_data!.slice(5)]);
   const other = await shop();
   const same = await other.buyer(5);
-  assert.match((await same.say('hello', {}))[0], /one of the 12 chances/, 'three of its own in the new shop, and nine paid ones');
+  assert.match((await same.say('hello', {}))[0], /one of the 6 chances/, 'four used of ten, whatever the shop');
   assert.equal((await buys(other, same, true)).plan_id, null, 'the free ones go first');
+  for (let i = 0; i < 5; i++) await buys(other, same, true);
+  assert.match((await same.say('hello', {}))[0], /They have used their 10 chances this month/);
+  await same.say('43 to Ajah', { reply: 'Delivery to Ajah is ₦4,000.', order: other.order('Ajah') });
+  await same.say('reduce the delivery', { reply: 'Delivery stays at ₦4,000.' });
+  assert.equal(same.last().text, 'Delivery stays at ₦4,000.', 'a second subscription is not sold in the same month');
   await run(`update chance_plans set ends_at = now() - interval '1 minute' where app_user = '5'`);
-  assert.match((await same.say('hello', {}))[0], /one of the 2 chances/);
   assert.match((await b.say('hello', {}))[0], /- Ajah: delivery ₦4,000\. They have used their 3 chances/);
   const counts = await planCounts();
   assert.ok(counts.offered >= 1 && counts.paid >= 1 && counts.yes >= counts.paid, JSON.stringify(counts));
@@ -502,7 +507,7 @@ test('a place that is not known is never priced, and is asked about only once', 
 });
 test('the words about a new price are short, and in Pidgin only for those who write it', async () => {
   const { sayMoments } = await import('../lib/agent/moments');
-  const chances = { used: 3, extra: 0, plan: 'can' as const };
+  const chances = { used: 3, month: 3, extra: 0, plan: 'can' as const };
   const draft = { area: 'Lekki' };
   const say = (v: View) => sayMoments(v, { reply: 'x', more_chances: 'ask' }).reply;
   assert.match(say(view({ chances, draft }, ['buyer', 'abeg reduce am, una delivery too cost'], ['buyer', 'wetin una fit do'])), /^You don use your 3 delivery chances.*You want am\?$/);

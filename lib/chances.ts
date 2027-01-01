@@ -2,7 +2,7 @@ import 'server-only';
 import { sayToBuyer } from './send';
 import { askPlan, BACHS_ON, planPage } from './bachs';
 import { all, run, type Run } from './db';
-import { CHANCES_IN, PLAN, type Chances } from './delivery';
+import { CHANCES_IN, PLAN, planAdds, type Chances } from './delivery';
 import { TEST_MODE } from './env';
 import { naira } from './money';
 import { telegram } from './telegram-api';
@@ -18,24 +18,24 @@ const USED = `o.chance and (o.status not in ('waiting', 'cancelled', 'refunded')
 export async function chancesFor(chatId: string, shopId: string, person: Person): Promise<{ chances: Chances; planId: string | null }> {
   const on = PLAN.on && person.app === 'tg';
   const [[free], [plan]] = await Promise.all([
-    run<{ used: number }>(
-      `select count(*)::int as used from orders o join chats c on c.id = o.chat_id
-       where c.app = $2 and c.app_user = $3 and ($4::uuid is null or c.shop_id = $4) and o.plan_id is null and coalesce(o.paid_at, now()) >= ${MONTH} and ${USED}`,
+    run<{ used: number; month: number }>(
+      `select count(*) filter (where o.plan_id is null and ($4::uuid is null or c.shop_id = $4))::int as used, count(*)::int as month from orders o join chats c on c.id = o.chat_id
+       where c.app = $2 and c.app_user = $3 and coalesce(o.paid_at, now()) >= ${MONTH} and ${USED}`,
       [chatId, person.app, person.app_user, CHANCES_IN === 'shop' ? shopId : null]),
     on ? run<{ id: string; left: number; paid: boolean; fresh: boolean }>(
       `select * from (select p.id, p.extra - (select count(*)::int from orders o where o.plan_id = p.id and ${USED}) as left, p.paid_at is not null as paid,
          p.offered_at > now() - interval '1 day' as fresh, p.offered_at, p.ends_at from chance_plans p where p.app = $2 and p.app_user = $3) p
-       where case when paid then ends_at > now() and p.left > 0 else offered_at > now() - interval '30 days' end order by paid desc, offered_at desc limit 1`, [chatId, person.app, person.app_user]) : [],
+       where case when paid then ends_at > now() else offered_at > now() - interval '30 days' end order by paid desc, offered_at desc limit 1`, [chatId, person.app, person.app_user]) : [],
   ]);
   return {
     // Somebody who let the offer go is not asked again for 30 days.
-    chances: { used: free.used, extra: plan?.paid ? plan.left : 0, plan: !on ? null : !plan ? 'can' : plan.paid ? 'paid' : plan.fresh ? 'offered' : null },
+    chances: { used: free.used, month: free.month, extra: plan?.paid ? Math.max(0, plan.left) : 0, plan: !on ? null : !plan ? 'can' : plan.paid ? 'paid' : plan.fresh ? 'offered' : null },
     planId: plan?.id ?? null,
   };
 }
 
-export const offerPlan = (q: Run, chatId: string, p: Person) =>
-  q('insert into chance_plans (app, app_user, chat_id, price, extra, days, test) values ($1, $2, $3, $4, $5, $6, $7)', [p.app, p.app_user, chatId, PLAN.price, PLAN.extra, PLAN.days, TEST_MODE]);
+export const offerPlan = (q: Run, chatId: string, p: Person, c: Chances) =>
+  q('insert into chance_plans (app, app_user, chat_id, price, extra, days, test) values ($1, $2, $3, $4, $5, $6, $7)', [p.app, p.app_user, chatId, PLAN.price, planAdds(c), PLAN.days, TEST_MODE]);
 
 /** Sends the way to pay for more chances, under the words that the buyer has already got. */
 export async function sendPlan(planId: string) {

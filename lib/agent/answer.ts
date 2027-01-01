@@ -92,7 +92,7 @@ function save(chat: ChatRow, v: View, out: Answered, seen: string, planId: strin
     if (saysTheyPaid(v)) await q(`update orders set claimed_at = coalesce(claimed_at, now()) where chat_id = $1 and status = 'waiting'`, [chat.id]);
     if (out.receive) await answerReady(q, chat.id, out.receive.order, out.receive.now, out.receive.when ?? '');
     if (out.why_left) await keepReason(q, chat.id, out.why_left.reason, out.why_left.said ?? '');
-    if (out.more_chances === 'ask') await offerPlan(q, chat.id, chat);
+    if (out.more_chances === 'ask') await offerPlan(q, chat.id, chat, v.chances!);
     if (out.more_chances === 'yes' && planId) await q('update chance_plans set yes_at = coalesce(yes_at, now()) where id = $1', [planId]);
     if (out.price_for) {
       const [old] = await q<{ id: string }>('update lessons set times_asked = times_asked + 1 where shop_id = $1 and answer is null and lower(place) = lower($2) returning id', [v.shop.id, out.price_for]);

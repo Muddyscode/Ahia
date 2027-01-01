@@ -1,4 +1,4 @@
-import { CHANCES, chancesLeft, lowOf, PLAN, planHelps, withChance, type Chances } from '@/lib/delivery';
+import { CHANCES, chancesLeft, lowOf, PLAN, planAdds, planHelps, withChance, type Chances } from '@/lib/delivery';
 import { naira } from '@/lib/money';
 import type { Area } from '@/lib/shop-data';
 import { findArea, inPidgin, offerIn, type Answered, type Draft, type View } from './rules';
@@ -13,7 +13,7 @@ export type Reason = (typeof REASONS)[number];
 
 const lastOf = (v: View, who: 'buyer' | 'agent') => v.talk.filter((m) => m.who === who).at(-1)?.body ?? '';
 const areaOf = (v: View, o?: Draft | null) => findArea(v, o?.area || v.draft?.area);
-const chancesOf = (v: View): Chances => v.chances ?? { used: 0, extra: 0, plan: null };
+const chancesOf = (v: View): Chances => v.chances ?? { used: 0, month: 0, extra: 0, plan: null };
 /** What delivery costs in this order: the rider's lowest if the buyer uses a chance and has one, and otherwise the normal price. */
 export const deliveryOf = (v: View, o?: Draft | null) => {
   const a = v.areas.find((x) => x.area === o?.area);
@@ -105,10 +105,10 @@ export function sayMoments(v: View, out: Answered): Answered {
   const a = areaOf(v, out.order);
   if (out.more_chances === 'ask' && a) {
     return { ...out, reply: pidgin
-      ? `You don use your ${CHANCES} delivery chances for this month, so delivery na ${naira(a.charge)}. ${naira(PLAN.price)} go give you ${PLAN.extra} more for ${PLAN.days} days, for any shop wey dey use Ahia. With am, this one go be ${naira(lowOf(a) ?? a.charge)}. You want am?`
-      : `You have used your ${CHANCES} delivery chances for this month, so delivery stays at ${naira(a.charge)}. ${naira(PLAN.price)} gives you ${PLAN.extra} more for ${PLAN.days} days, in any shop on Ahia. With one, this delivery is ${naira(lowOf(a) ?? a.charge)}. Do you want that?` };
+      ? `You don use your ${CHANCES} delivery chances for this month, so delivery na ${naira(a.charge)}. ${naira(PLAN.price)} go make am ${PLAN.total} a month, so you go get ${planAdds(chancesOf(v))} more for ${PLAN.days} days, for any shop wey dey use Ahia. With am, this one go be ${naira(lowOf(a) ?? a.charge)}. You want am?`
+      : `You have used your ${CHANCES} delivery chances for this month, so delivery stays at ${naira(a.charge)}. ${naira(PLAN.price)} makes it ${PLAN.total} a month, so you get ${planAdds(chancesOf(v))} more for ${PLAN.days} days, in any shop on Ahia. With one, this delivery is ${naira(lowOf(a) ?? a.charge)}. Do you want that?` };
   }
-  if (out.more_chances === 'yes') return { ...out, send_payment: false, reply: pidgin ? `Oya. Pay ${naira(PLAN.price)} here, and your ${PLAN.extra} chances go start once e enter.` : `Here you go. Pay ${naira(PLAN.price)} here, and your ${PLAN.extra} chances start as soon as it comes in.` };
+  if (out.more_chances === 'yes') return { ...out, send_payment: false, reply: pidgin ? `Oya. Pay ${naira(PLAN.price)} here, and your new chances go start once e enter.` : `Here you go. Pay ${naira(PLAN.price)} here, and your new chances start as soon as it comes in.` };
   return out;
 }
 
@@ -118,7 +118,7 @@ export function describeArea(v: View, a: Area) {
   const price = `delivery ${naira(a.charge)}`;
   if (lowOf(a) === null) return `${price}, fixed, no discount`;
   const low = withChance(a, c);
-  if (low === null) return `${price}. They have used their ${CHANCES} chances this month, so they pay the normal price. If they ask for less, say so kindly in a few words${v.shop.pickup ? ' and mention pickup' : ''}`;
+  if (low === null) return `${price}. They have used their ${c.plan === 'paid' ? PLAN.total : CHANCES} chances this month, so they pay the normal price. If they ask for less, say so kindly in a few words${v.shop.pickup ? ' and mention pickup' : ''}`;
   const left = chancesLeft(c);
   return `${price}, or ${naira(low)} if they use one of the ${left} ${left === 1 ? 'chance' : 'chances'} they have left. Nothing in between`;
 }
