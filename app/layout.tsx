@@ -8,9 +8,9 @@ const ojuju = localFont({ src: './fonts/ojuju.woff2', weight: '200 800', variabl
 const danfo = localFont({ src: './fonts/danfo.woff2', variable: '--danfo', display: 'swap', preload: false });
 
 export const metadata: Metadata = {
-  title: { default: 'Ahia. Your shop is still open', template: '%s | Ahia' },
+  title: { default: 'Ahia. Your shop runs itself', template: '%s | Ahia' },
   description:
-    'Ahia answers every buyer in the chat apps they already use, bargains only as low as you allow, and takes the payment before the rider leaves.',
+    'When you must go, your shop runs itself. Ahia answers your buyers, closes the sale and collects the money.',
 };
 export const viewport: Viewport = { themeColor: '#0B1D3A', viewportFit: 'cover' };
 

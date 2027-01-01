@@ -24,10 +24,6 @@
   .gone .pic img { filter: grayscale(1); opacity: 0.55; }
   .bare { padding: 130px 0 40px; font: 700 27px/1.2 var(--big); }
 
-  .calm { padding: 72px 0 20px; }
-  .calm ol { margin-top: 28px; }
-  .calm li { border-top: 1px solid var(--line); padding: 20px 0; }
-  .calm li p { color: var(--mute); margin-top: 6px; }
   .by { display: flex; align-items: center; gap: 12px; padding: 40px 0 130px; color: var(--mute); }
   .by .logo { color: var(--ink); } .by .logo svg { color: var(--red); }
 
@@ -52,8 +48,6 @@
     .wares .price-card { margin: -44px 14px 0; padding: 14px 16px; } .wares .price-card b { font-size: 27px; }
     .wares li:first-child .price-card { margin: -92px 0 0 28px; padding: 24px 30px; } .wares li:first-child .price-card b { font-size: 62px; } .wares li:first-child .price-card span { font-size: 17px; }
     .four li:last-child .price-card { margin: -52px 0 0 20px; } .four li:last-child .price-card b { font-size: 34px; }
-    .calm { padding: 130px 0 40px; } .calm h2 { max-width: 12em; }
-    .calm ol { display: flex; gap: 40px; margin-top: 56px; } .calm li { flex: 1; border-top: 2px solid var(--ink); padding-top: 22px; }
     .by { padding: 60px 0 150px; }
     .bar .btn { width: fit-content; margin: auto; }
   }

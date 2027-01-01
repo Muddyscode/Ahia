@@ -15,14 +15,13 @@ export function Hero() {
       <div className="shade" />
       <div className="wrap nav">
         <Link className="logo" href="/"><Mark />Ahia</Link>
-        <nav aria-label="On this page"><a href="#losses">What you lose</a><a href="#price">Bargaining</a><a href="#rider">Delivery</a><a href="#apps">Apps</a></nav>
         <Link className="btn ghost small" href="/open">Sign in</Link>
       </div>
       <div className="wrap heroin">
         <div className="word">
           <h1>When you must go, your shop runs itself.</h1>
-          <p className="lead">Ahia answers every buyer, bargains only as low as you allow, and takes the payment before the rider moves. Your time goes back to what matters.</p>
-          <p className="go"><Link className="btn" href="/open">Open my shop</Link><Link className="btn ghost" href="/shop/ziva-wears/chat">See a sample chat</Link></p>
+          <p className="lead">Ahia answers your buyers, closes the sale and collects the money. You get your time back.</p>
+          <p className="go"><Link className="btn" href="/open">Open my shop</Link></p>
         </div>
         <div className="haggle">
           <div className="deal"><img src={s.photo} alt={s.alt} /><div className="price-card"><b>{naira(s.price)}</b><span>{s.name}</span></div></div>

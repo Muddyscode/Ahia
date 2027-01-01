@@ -1,14 +1,11 @@
 import { Away } from '@/components/landing/away';
-import { Bargain } from '@/components/landing/bargain';
-import { Channels } from '@/components/landing/channels';
 import { Close } from '@/components/landing/close';
 import { Hero } from '@/components/landing/hero';
 import { Kept, Leaks } from '@/components/landing/leaks';
-import { Questions } from '@/components/landing/questions';
-import { Rider } from '@/components/landing/rider';
-import { Tap } from '@/components/landing/tap';
+import { Sell } from '@/components/landing/sell';
 import '@/components/landing/landing.css';
 
+/** This page sells. It says what an owner gets, never how Ahia does it. */
 export default function LandingPage() {
   return (
     <div className="land">
@@ -17,11 +14,7 @@ export default function LandingPage() {
         <Away />
         <Leaks />
         <Kept />
-        <Tap />
-        <Bargain />
-        <Rider />
-        <Channels />
-        <Questions />
+        <Sell />
       </main>
       <Close />
     </div>

@@ -9,5 +9,4 @@ export type SampleKey = keyof typeof SAMPLE;
 export const SAMPLE_KEYS = Object.keys(SAMPLE) as SampleKey[];
 export const isSample = (k: string | undefined): k is SampleKey => k !== undefined && Object.hasOwn(SAMPLE, k);
 
-/** Michael's rule: what the rider asks, and the lowest the rider takes, which a buyer gets 3 times a month. */
-export const SAMPLE_DELIVERY = { full: 4000, low: 3000, times: 3, startsOn: true };
+export const SAMPLE_DELIVERY = { price: 3000, startsOn: true };

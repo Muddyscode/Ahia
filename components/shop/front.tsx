@@ -5,10 +5,10 @@ import { COLOURS, type Shop } from '@/lib/shops';
 import './storefront.css';
 
 export type Ware = { id: string; name: string; price: number; photo: string | null; note: string; href: string | null };
-type Props = { shop: Shop; status: string; wares: Ware[]; how?: React.ReactNode; bar?: React.ReactNode };
+type Props = { shop: Shop; status: string; wares: Ware[]; bar?: React.ReactNode };
 
 /** What every shop looks like to a buyer: the sign, the goods with their price cards, and one place to ask. */
-export function ShopFront({ shop, status, wares, how, bar }: Props) {
+export function ShopFront({ shop, status, wares, bar }: Props) {
   const c = COLOURS[shop.colour];
   return (
     <div className="storefront" style={{ '--sc': c.main, '--sd': c.deep } as React.CSSProperties}>
@@ -16,7 +16,6 @@ export function ShopFront({ shop, status, wares, how, bar }: Props) {
       <main className="wrap">
         <ul className={`wares ${wares.length === 4 ? 'four' : ''} ${wares.length < 3 ? 'few' : ''}`}>{wares.map((w) => <li key={w.id} className={w.href ? '' : 'gone'}><Good w={w} /></li>)}</ul>
         {!wares.length && <p className="bare">The goods are on their way. Ask for what you want.</p>}
-        {how}
         <p className="by"><Link className="logo" href="/"><Mark />Ahia</Link><span>keeps this shop running</span></p>
       </main>
       {bar && <div className="bar"><div className="wrap">{bar}</div></div>}

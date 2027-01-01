@@ -2,7 +2,6 @@
 import Link from 'next/link';
 import { useEffect, useRef, useState } from 'react';
 import { AppIcon, Icon, Mark } from '@/components/icons';
-import { Tags } from '@/components/tags';
 import { naira } from '@/lib/money';
 import { lessMotion } from '@/lib/motion';
 import { SAMPLE, SAMPLE_DELIVERY as D, type SampleKey } from '@/lib/sample';
@@ -33,34 +32,32 @@ function useCount(to: number) {
   return shown;
 }
 
-/** One sale from the first question to the door, in the order a buyer meets it. */
+/** One sale, as a buyer sees it. */
 export function SampleChat({ item }: { item: SampleKey }) {
   const s = SAMPLE[item];
   const [deliver, setDeliver] = useState(D.startsOn);
   const [spot, setSpot] = useState(SPOTS[0]);
   const [paid, setPaid] = useState(false);
-  const [home, setHome] = useState<boolean>();
-  const total = s.deal + (deliver ? D.low : 0);
+  const total = s.deal + (deliver ? D.price : 0);
   const shown = useCount(total);
   const end = useRef<HTMLDivElement>(null);
-  useEffect(() => { if (paid) end.current?.scrollIntoView({ behavior: lessMotion() ? 'auto' : 'smooth', block: 'end' }); }, [paid, home]);
+  useEffect(() => { if (paid) end.current?.scrollIntoView({ behavior: lessMotion() ? 'auto' : 'smooth', block: 'end' }); }, [paid]);
 
   return (
     <div className="room">
       <aside>
         <Link className="logo" href="/"><Mark />Ahia</Link>
         <div className="shot"><img src={s.photo} alt={s.alt} /><div className="price-card"><b>{naira(s.deal)}</b><span>Agreed. Was {naira(s.price)}</span></div></div>
-        <p>One payment covers the {s.short} and the delivery. Kunle only leaves when you say you’re home.</p>
       </aside>
       <main>
         <header>
           <Link className="to-shop" href={`/shop/${DEMO_SHOP.slug}`} aria-label="Back to the shop"><Icon name="left" /></Link>
           <span className="face">Z</span>
           <div><h1>{DEMO_SHOP.name}</h1><p>Ahia answers for this shop</p></div>
-          <AppIcon app="wa" size={26} />
+          <AppIcon app="tg" size={26} />
         </header>
         <div className="thread">
-          <p className="day">This is how it will carry on in WhatsApp</p>
+          <p className="day">A sample chat</p>
           <p className="said me dark">Hi {DEMO_SHOP.name}, I want the {s.short} ({naira(s.price)}).</p>
           <div className="ware"><img src={s.photo} alt="" /><div><b>{naira(s.price)}</b><p>{s.name}<br />{s.size ? `${s.size[0].toUpperCase()}${s.size.slice(1)} is in` : s.note}</p></div></div>
           <p className="said me dark">{s.offer}</p>
@@ -76,8 +73,7 @@ export function SampleChat({ item }: { item: SampleKey }) {
             {deliver ? (
               <div key="on">
                 <div className="road" aria-hidden="true"><span><Icon name="bike" size={36} /></span></div>
-                <p className="ln"><span>Kunle’s lowest price</span><span><s>{naira(D.full)}</s> {naira(D.low)}</span></p>
-                <div className="left-row"><Tags left={D.times - (paid ? 1 : 0)} of={D.times} /><span>You get this price {D.times} times a month</span></div>
+                <p className="ln"><span>Delivery</span><span>{naira(D.price)}</span></p>
               </div>
             ) : (
               <fieldset className="spots" key="off" disabled={paid}>
@@ -94,18 +90,7 @@ export function SampleChat({ item }: { item: SampleKey }) {
 
           {paid && (
             <div className="after">
-              <p className="said">{deliver ? `Paid, thank you. Kunle has your order. You have ${D.times - 1} low-price deliveries left this month.` : `Paid, thank you. It’s ready at ${spot} from 9 AM.`}</p>
-              {deliver && (
-                <>
-                  <p className="day">Tomorrow, 9:05 AM</p>
-                  <section className="ready">
-                    <h2>Kunle is ready to leave. Are you home?</h2>
-                    {home === undefined
-                      ? <div className="acts-row"><button className="btn" onClick={() => setHome(true)}>Yes, come</button><button className="btn ghost" onClick={() => setHome(false)}>Hold it</button></div>
-                      : <p role="status">{home ? 'Kunle is on the way and will message you at the gate.' : 'No problem, nobody moves. Say what time suits you.'}</p>}
-                  </section>
-                </>
-              )}
+              <p className="said">{deliver ? 'Paid, thank you. Kunle brings it tomorrow morning.' : `Paid, thank you. It’s ready at ${spot} from 9 AM.`}</p>
               <Link className="again" href={`/shop/${DEMO_SHOP.slug}`}>Back to the shop</Link>
             </div>
           )}

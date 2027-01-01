@@ -94,6 +94,8 @@ try {
   await page.goto(site);
   const landing = await page.evaluate(() => ({ text: document.body.innerText, hero: document.querySelector('.hero')?.textContent ?? '' }));
   if (/\b\d+(\.\d+)?\s?%/.test(landing.text)) bad.push('The landing page shows a percentage. Michael took the fee section out; the fee belongs in the shop setup.');
+  const words = landing.text.split(/\s+/).filter(Boolean).length;
+  if (words > 340) bad.push(`The landing page has ${words} words. It sells; it does not explain how Ahia works.`);
   if (/whatsapp|telegram|instagram|tiktok/i.test(landing.hero)) bad.push('The chat apps are inside the hero. Michael wants them in a section of their own, with its own animation.');
 
   /* A shop is opened the way a seller does it, so each of those steps is looked at too. */

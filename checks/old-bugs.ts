@@ -96,6 +96,7 @@ export const OLD_BUGS: OldBug[] = [
 
   /* ---------- screens ---------- */
   { what: 'a dashboard screen is wider than a phone', file: 'components/dash/dash.css', find: '', put: '.dash h1 { min-width: 600px }\n', screen: true },
-  { what: 'the 2% section is back on the landing page', file: 'app/page.tsx', find: '<Questions />', put: '<section><h2>We take 2%</h2></section><Questions />', screen: true },
-  { what: 'the chat apps are part of the hero again', file: 'app/page.tsx', find: '<Hero />', put: '<section className="hero"><Channels /></section>', screen: true },
+  { what: 'the 2% section is back on the landing page', file: 'app/page.tsx', find: '<Sell />', put: '<section><h2>We take 2%</h2></section><Sell />', screen: true },
+  { what: 'the chat apps are part of the hero again', file: 'app/page.tsx', find: '<Hero />', put: '<section className="hero"><Sell /></section>', screen: true },
+  { what: 'the landing page explains how everything works', file: 'app/page.tsx', find: '<Kept />', put: '<Kept /><p>{"How it works, in detail. ".repeat(40)}</p>', screen: true },
 ];

@@ -84,11 +84,6 @@ h3 { font: 700 clamp(25px, 2.2vw, 32px) / 1.12 var(--small); }
 .said.lamp { background: var(--yel); }
 .said.dark { background: var(--deep); color: #fff; }
 
-/* One tag for each delivery at the rider's lowest price */
-.tags { display: flex; gap: 8px; flex: none; }
-.tags svg { width: 28px; height: 28px; stroke-width: 1.8; stroke-linejoin: round; fill: none; stroke: #a08c84; }
-.tags .left { fill: var(--yel); stroke: var(--yel); }
-
 @media (min-width: 900px) {
   body { font-size: 18px; }
   .price-card b { font-size: 34px; }
