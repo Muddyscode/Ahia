@@ -74,6 +74,7 @@ const sticksOut = (p: Page) => p.evaluate(() => {
 /** It has to feel like the real thing, so no page may talk about tests or pretending. */
 const NOT_REAL = /\b(tests?|testing|pretend\w*|sandbox|no (real )?money moves)\b/i;
 const look = async (name: string, page_ = page) => {
+  if (process.env.SHOTS && /checkout|delivery|orders\//.test(name)) { await page_.waitForTimeout(700); await page_.screenshot({ path: `${process.env.SHOTS}/${name.replace(/[^a-z]+/gi, '-')}.png`, fullPage: true }); }
   const found = NOT_REAL.exec((await page_.innerText('body')).replaceAll('Test Bank', ''))?.[0];
   if (found) bad.push(`${name} says “${found}”. Buyers and sellers should not be told that this is a test.`);
   for (const what of await sticksOut(page_)) bad.push(`${name} does not fit a phone ${PHONE.width} wide: ${what}`);
