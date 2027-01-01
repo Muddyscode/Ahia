@@ -262,7 +262,7 @@ test('Pidgin only for buyers who write it', async () => {
 async function view(...lines: string[]) {
   const item = { id: '12345678-0000', name: 'iPhone 12', about: '', price: 330000, lowest: 315000, photo: null, sizes: [{ size: 'one', left: 1 }] };
   return {
-    shop: { pickup: true, place: 'Ikeja' }, items: [item], areas: [{ id: '', area: 'Yaba, Surulere', courier: '', charge: 2000, takes: '' }, { id: '', area: 'Lekki', courier: '', charge: 3000, takes: '' }],
+    shop: { pickup: true, place: 'Ikeja' }, items: [item], areas: [{ id: '', area: 'Yaba, Surulere', courier: '', charge: 2000, full: 2000, lowest: null, takes: '' }, { id: '', area: 'Lekki', courier: '', charge: 3000, full: 3000, lowest: null, takes: '' }],
     lessons: [], asked: [], orders: [], waits: [], haggle: {}, draft: null, talk: lines.map((body) => ({ who: 'buyer', body, shown: [] })),
   } as unknown as import('../lib/agent/rules').View;
 }
@@ -293,14 +293,15 @@ test('a good offer is taken, not undercut', async () => {
   assert.deepEqual(check(v, { reply: '325 is fine', haggling: [{ id: '12345678', price: 325000 }] }), []);
   assert.deepEqual([offerIn('ok 15k', 20000), offerIn('i want 2, size 43', 20000), offerIn('18,500 last', 20000), offerIn('call 08030001111', 20000)], [15000, null, 18500, null]);
 });
-test('an order with everything in it goes straight to payment, at one price', async () => {
+test('an order with everything in it goes straight to payment', async () => {
   const { sellsBadly, tidy, totalOf } = await import('../lib/agent/rules');
   const v = await view('Yaba, 3 Herbert Macaulay, 08099998888');
   const order = { items: [{ id: '12345678', option: '', qty: 1, unit_price: 330000 }], area: 'yaba', address: '3 Herbert Macaulay', phone: '08099998888' };
   const out = tidy(v, { reply: 'Shall we send payment?', order });
   assert.deepEqual([out.order!.area, out.order!.items![0].option, totalOf(v, out.order!)], ['Yaba, Surulere', 'one', 332000]);
   assert.match(sellsBadly(v, out)[0], /set send_payment to true/);
-  assert.match(sellsBadly(v, { ...out, send_payment: true, reply: 'Delivery is ₦2,000.' })[0], /₦332,000/);
+  // Since 1 January 2027 the delivery has a price of its own, so naming it is right, as long as the figure is.
+  assert.deepEqual(sellsBadly(v, { ...out, send_payment: true, reply: 'Delivery is ₦2,000.' }), []);
   assert.deepEqual(sellsBadly(v, { ...out, send_payment: true, reply: '₦332,000 for everything.' }), []);
   assert.equal(tidy(v, { reply: '', order: { ...order, area: 'pickup' } }).order!.area, 'Pickup at Ikeja');
 });
@@ -519,7 +520,7 @@ test('the instructions still say what past chats taught us', async () => {
     [/never (guess|make up).*(allerg|health)|never guess about allergies/i, 'it guessed about an allergy'],
     [/never promise a refund/i, 'it promised a refund'],
     [/never put goods from a paid order/i, 'it charged twice for the same goods'],
-    [/one figure for everything/i, 'it split off the delivery'],
+    [/never put delivery inside the price of the goods/i, 'Michael wants delivery asked about and priced by itself'],
   ] as const) assert.match(prompt, taught, why);
 });
 

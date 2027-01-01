@@ -3,11 +3,13 @@ import { Facts, ShopLine, Title } from '@/components/admin/parts';
 import { Bars, Empty } from '@/components/dash/parts';
 import { Icon } from '@/components/icons';
 import { allShops, marketToday, requireAdmin } from '@/lib/admin';
+import { planCounts } from '@/lib/chances';
+import { PLAN } from '@/lib/delivery';
 import { naira } from '@/lib/money';
 
 export default async function Overview() {
   await requireAdmin();
-  const [m, shops] = await Promise.all([marketToday(), allShops()]);
+  const [m, shops, plans] = await Promise.all([marketToday(), allShops(), planCounts()]);
   const checks = shops.filter((s) => !s.checked_at).length;
   const refunds = shops.filter((s) => s.refunds > 1 && s.refunds > s.week_orders * 0.1);
   return (
@@ -28,6 +30,14 @@ export default async function Overview() {
           {!checks && !refunds.length && <Empty>Nothing right now.</Empty>}
         </section>
       </div>
+      <section className="card">
+        <h2>More delivery chances, last 30 days</h2>
+        <div className="pair"><span>Buyers who were offered {PLAN.extra} more for {naira(PLAN.price)}</span><b>{plans.offered}</b></div>
+        <div className="pair"><span>Said yes</span><b>{plans.yes}</b></div>
+        <div className="pair"><span>Paid</span><b>{plans.paid}</b></div>
+        <div className="pair"><span>Did not pay, but still bought</span><b>{plans.stayed}</b></div>
+        <div className="pair"><span>Did not pay, and bought nothing for a week</span><b>{plans.gone}</b></div>
+      </section>
       <section className="card"><h2>Busiest shops this week</h2>{shops.slice(0, 5).map((s) => <ShopLine key={s.id} shop={s} />)}{!shops.length && <Empty>No shop has opened yet.</Empty>}</section>
     </>
   );

@@ -5,13 +5,14 @@ import { redirect } from 'next/navigation';
 import { after } from 'next/server';
 import { revalidatePath } from 'next/cache';
 import type { Answer } from '@/components/ui/form';
-import { answer, passOn, tellWaiting } from '@/lib/agent/answer';
+import { answer, passOn, tellNewArea, tellWaiting } from '@/lib/agent/answer';
 import { AGENT_ON } from '@/lib/agent/gemini';
 import { signOut } from '@/lib/auth';
 import { bachsTakes } from '@/lib/bachs';
 import { run } from '@/lib/db';
 import { TEST_MODE } from '@/lib/env';
 import { readItem, saveItem } from '@/lib/items';
+import { NOT_YET } from '@/lib/delivery';
 import { naira, readMoney } from '@/lib/money';
 import { myShop, SHOP_COOKIE, shopsOf } from '@/lib/my-shop';
 import { keepOrder, refundOrder, sendOn } from '@/lib/order-moves';
@@ -19,6 +20,7 @@ import { answerOwner, newLink, openChat } from '@/lib/owner/chat';
 import { REPORT_HOURS } from '@/lib/owner/rules';
 import { confirmPayment } from '@/lib/payments';
 import { readPhone } from '@/lib/phone';
+import { askReady } from '@/lib/ready';
 import { CAN_SEND, deliver } from '@/lib/send';
 import { areasOf, itemsOf, messagesOf, moveOrder, recordPaidSale, releaseUnpaid } from '@/lib/shop-data';
 import { COLOURS } from '@/lib/shops';
@@ -37,6 +39,15 @@ export async function advance(_: Answer, d: FormData): Promise<Answer> {
   if (tell) after(tell);
   fresh();
   if (!tell) return { error: 'This order has already moved on. Here is where it is now.' };
+}
+/** The seller wants to know now, for instance in the evening of a day the buyer named. */
+export async function askAgain(_: Answer, d: FormData): Promise<Answer> {
+  const shop = await myShop();
+  const [mine] = await run<{ id: string }>('select id from orders where id = $1 and shop_id = $2', [id(d), shop.id]);
+  const ask = mine ? await askReady(mine.id) : null;
+  if (ask) after(ask);
+  fresh();
+  return ask ? { done: 'Asked. We will tell you what they say.' } : { error: 'This order is not waiting for the buyer any more.' };
 }
 export async function askRefund(_: Answer, d: FormData): Promise<Answer> {
   const shop = await myShop();
@@ -94,7 +105,11 @@ export async function addArea(_: Answer, d: FormData): Promise<Answer> {
   const charge = readMoney(text(d, 'charge') || '0');
   if (!area) return { error: 'Which area?' };
   if (charge === null) return { error: 'Write the charge in naira, such as 2,500.' };
-  await run('insert into delivery_areas (shop_id, area, courier, charge, takes) values ($1, $2, $3, $4, $5)', [shop.id, area, text(d, 'courier', 60), charge, text(d, 'takes', 80)]);
+  const low = text(d, 'lowest') ? readMoney(text(d, 'lowest')) : undefined;
+  if (low === null) return { error: 'Write the lowest the rider takes in naira, such as 2,000.' };
+  if (low !== undefined && low > charge) return { error: 'The lowest cannot be more than the charge.' };
+  const [made] = await run<{ id: string }>('insert into delivery_areas (shop_id, area, courier, charge, lowest, takes) values ($1, $2, $3, $4, $5, $6) returning id', [shop.id, area, text(d, 'courier', 60), charge, low ?? null, text(d, 'takes', 80)]);
+  after(() => tellNewArea(shop.id, made.id));
   fresh();
   return { done: `${area} added.` };
 }
@@ -105,7 +120,7 @@ export async function removeArea(d: FormData) {
 }
 export async function saveElsewhere(_: Answer, d: FormData): Promise<Answer> {
   const shop = await myShop();
-  await run('update shops set elsewhere = $2 where id = $1', [shop.id, text(d, 'elsewhere', 300) || 'We do not deliver there yet.']);
+  await run('update shops set elsewhere = $2 where id = $1', [shop.id, text(d, 'elsewhere', 300) || NOT_YET]);
   fresh();
   return { done: 'Saved.' };
 }
@@ -117,6 +132,7 @@ export async function flip(d: FormData) {
   if (which === 'hold') await run('update shops set hold_money = not hold_money where id = $1', [shop.id]);
   if (which === 'courier') await run('update shops set ahia_pays_courier = not ahia_pays_courier where id = $1', [shop.id]);
   if (which === 'pickup') await run('update shops set pickup = not pickup where id = $1', [shop.id]);
+  if (which === 'areas') await run('update shops set ask_new_areas = not ask_new_areas where id = $1', [shop.id]);
   if (which === 'pause') await run('update shops set paused_at = case when paused_at is null then now() end where id = $1', [shop.id]);
   fresh();
 }
@@ -126,6 +142,15 @@ export async function teach(_: Answer, d: FormData): Promise<Answer> {
   const shop = await myShop();
   const reply = text(d, 'answer', 600);
   if (!reply) return { error: 'Write the answer you would give.' };
+  const [asked] = text(d, 'id') ? await run<{ place: string | null }>('select place from lessons where id = $2 and shop_id = $1 and answer is null', [shop.id, id(d)]) : [];
+  // "3k, last 2,500" is what the rider charges, so it becomes a delivery area.
+  const said = asked?.place ? (reply.match(/[\d.,]+\s*k?\b/gi) ?? []).map(readMoney).filter((n) => n !== null) : [];
+  if (asked?.place && said.length && said.length <= 2) {
+    const [made] = await run<{ id: string }>('insert into delivery_areas (shop_id, area, charge, lowest) values ($1, $2, $3, $4) returning id', [shop.id, asked.place, Math.max(...said), said.length > 1 ? Math.min(...said) : null]);
+    after(() => tellNewArea(shop.id, made.id));
+    fresh();
+    return { done: `Saved. Delivery to ${asked.place} is ${naira(Math.max(...said))} now.` };
+  }
   if (text(d, 'id')) {
     await run('update lessons set answer = $3 where id = $2 and shop_id = $1', [shop.id, id(d), reply]);
     after(() => passOn(shop.id, id(d)));

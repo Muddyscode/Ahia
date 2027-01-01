@@ -1,6 +1,7 @@
 import 'server-only';
 import { answer } from './agent/answer';
 import { askBachs, BACHS_ON, type Came } from './bachs';
+import { findPlans } from './chances';
 import { run } from './db';
 import { naira } from './money';
 import { sayToBuyer } from './send';
@@ -31,4 +32,5 @@ export async function findPayments(tools?: Parameters<typeof answer>[1]) {
       console.error(e instanceof Error ? e.message : e);
     }
   }
+  await findPlans();
 }

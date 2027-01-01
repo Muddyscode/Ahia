@@ -1,24 +1,29 @@
 import 'server-only';
 import type { AppKey } from '@/components/icons';
+import { deliveryFor, offerPlan, sendPlan } from '@/lib/chances';
 import { all, run } from '@/lib/db';
 import { TEST_MODE } from '@/lib/env';
+import { CHANCES } from '@/lib/delivery';
+import { isLeaver, keepReason } from '@/lib/leavers';
 import { naira } from '@/lib/money';
 import { changeSize, openOrder, SoldOut } from '@/lib/payments';
+import { answerReady } from '@/lib/ready';
 import { deliver, sayToBuyer } from '@/lib/send';
 import { areasOf, itemsOf, releaseUnpaid, type ShopRow } from '@/lib/shop-data';
 import { askGemini } from './gemini';
+import { isFree } from './moments';
 import { buyerPrompt } from './prompt';
-import { addressOf, byCode, changedOrder, corrected, haggleAfter, picturesIn, REFUNDABLE, think, type Answered, type Ask, type Draft, type Haggle, type View } from './rules';
+import { addressOf, byCode, changedOrder, corrected, findArea, haggleAfter, picturesIn, REFUNDABLE, saysTheyPaid, think, type Answered, type Ask, type Draft, type Haggle, type View } from './rules';
 
-type ChatRow = { id: string; shop_id: string; app: AppKey | 'try'; buyer: string; haggle: Record<string, Haggle>; draft: Draft | null; answered_id: string; taken_over: boolean };
+type ChatRow = { id: string; shop_id: string; app: AppKey | 'try'; app_user: string; buyer: string; haggle: Record<string, Haggle>; draft: Draft | null; answered_id: string; taken_over: boolean };
 type Message = { id: string; who: 'buyer' | 'agent' | 'owner' | 'event'; body: string; shown: string[]; order_id: string | null };
 
 /** Enough for any real sale, and a stop for anyone who tries to run up the shop's bill. */
 const MOST_A_DAY = 80;
 const CLOSED = 'We are closed for now. Please come back soon.';
 
-async function look(chat: ChatRow): Promise<{ view: View; last: Message | undefined }> {
-  const [[shop], items, areas, lessons, asked, orders, held, waits, talk] = await Promise.all([
+async function look(chat: ChatRow): Promise<{ view: View; last: Message | undefined; planId: string | null }> {
+  const [[shop], items, areas, lessons, asked, orders, held, waits, talk, leaver] = await Promise.all([
     run<ShopRow>('select * from shops where id = $1', [chat.shop_id]),
     itemsOf(chat.shop_id),
     areasOf(chat.shop_id),
@@ -26,12 +31,15 @@ async function look(chat: ChatRow): Promise<{ view: View; last: Message | undefi
     run<{ question: string }>('select l.question from lessons l join lesson_chats c on c.lesson_id = l.id where c.chat_id = $1 and l.answer is null', [chat.id]),
     run<View['orders'][number]>(
       `select o.number, o.status, o.area, o.address, o.phone, o.paid_at, o.goods_total + o.delivery as total,
+         case when o.ready_asked_at is null or o.status <> 'packed' then null when o.ready_at is not null then 'yes' when o.ready_note <> '' then 'later' else 'asked' end as ready,
          (select json_agg(json_build_object('name', l.name, 'size', l.size, 'quantity', l.quantity)) from order_lines l where l.order_id = o.id) as lines
        from orders o where o.chat_id = $1 and o.status <> 'cancelled' order by o.created_at desc limit 5`, [chat.id]),
     run<{ item_id: string; size: string; quantity: number }>(`select l.item_id, l.size, l.quantity from order_lines l join orders o on o.id = l.order_id where o.chat_id = $1 and o.status = 'waiting'`, [chat.id]),
     run<{ what: string }>('select what from waits where chat_id = $1', [chat.id]),
     run<Message>('select * from (select id::text, who, body, shown, order_id from messages where chat_id = $1 order by messages.id desc limit 40) m order by m.id::bigint', [chat.id]),
+    isLeaver(chat.id),
   ]);
+  const delivery = await deliveryFor(chat.id, chat, areas);
   // What this buyer already has aside is still theirs to buy.
   for (const h of held) {
     const size = items.find((i) => i.id === h.item_id)?.sizes.find((s) => s.size === h.size);
@@ -40,17 +48,18 @@ async function look(chat: ChatRow): Promise<{ view: View; last: Message | undefi
   const names = new Map(items.map((i) => [i.id, i.name]));
   return {
     view: {
-      shop, items, areas, lessons, asked: asked.map((a) => a.question), orders, waits: waits.map((w) => w.what), haggle: chat.haggle, draft: chat.draft,
+      shop, items, areas: delivery.areas, chances: delivery.chances, leaver, lessons, asked: asked.map((a) => a.question), orders, waits: waits.map((w) => w.what), haggle: chat.haggle, draft: chat.draft,
       talk: talk.map((m) => ({ who: m.who, body: m.body, shown: m.shown.map((id) => names.get(id) ?? 'an item we no longer sell') })),
     },
     last: talk.at(-1),
+    planId: delivery.planId,
   };
 }
 
 const words = (list: unknown) => (Array.isArray(list) ? list : []).map((w) => String(w ?? '').trim().toLowerCase().slice(0, 60)).filter(Boolean).slice(0, 5);
 
 /** Saves everything one answer changes, or nothing. Returns the message to send. */
-function save(chat: ChatRow, v: View, out: Answered, seen: string) {
+function save(chat: ChatRow, v: View, out: Answered, seen: string, planId: string | null) {
   return all(async (q) => {
     const o = out.order;
     let orderId: string | null = null;
@@ -60,7 +69,7 @@ function save(chat: ChatRow, v: View, out: Answered, seen: string) {
       orderId = await openOrder(q, {
         shopId: v.shop.id, chatId: chat.id, buyer: String(o.buyer_name || chat.buyer || 'Buyer').slice(0, 60), phone: String(o.phone).slice(0, 20),
         area: area?.area ?? 'Pickup', address: area ? addressOf(o) : '',
-        courier: area?.courier ?? '', delivery: area?.charge ?? 0, gift: Boolean(o.gift), note: [o.when, o.note].filter(Boolean).join('. ').slice(0, 300),
+        courier: area?.courier ?? '', delivery: area ? o.delivery ?? area.charge : 0, gift: Boolean(o.gift), note: [o.when, o.note].filter(Boolean).join('. ').slice(0, 300),
         lines: o.items!.map((l) => ({ itemId: byCode(v, l.id)!.id, size: l.option || 'one', quantity: l.qty, price: l.unit_price })),
         test: TEST_MODE || chat.app === 'try',
       });
@@ -74,6 +83,23 @@ function save(chat: ChatRow, v: View, out: Answered, seen: string) {
     for (const w of (Array.isArray(out.tell_when_back) ? out.tell_when_back : []).slice(0, 5))
       if (w?.what) await q('insert into waits (chat_id, what, item_id, size) values ($1, $2, $3, $4) on conflict do nothing', [chat.id, String(w.what).slice(0, 80), byCode(v, w.id)?.id ?? null, String(w.option ?? '').slice(0, 20)]);
     if (out.refund) await q(`update orders set status = 'refund_asked', refund_reason = $3 where chat_id = $1 and number = $2 and status = any($4)`, [chat.id, Number(out.refund.order), String(out.refund.reason).trim().slice(0, 300), REFUNDABLE]);
+    // Someone who says that they paid for an open order. If no money comes, the goods did not go out on their word.
+    if (saysTheyPaid(v)) await q(`update orders set claimed_at = coalesce(claimed_at, now()) where chat_id = $1 and status = 'waiting'`, [chat.id]);
+    if (typeof out.delivery_price === 'number') {
+      const free = isFree(v, out);
+      const place = findArea(v, o?.area || v.draft?.area)!.area;
+      // Paid chances are touched only when the month's own are gone.
+      await q('insert into delivery_offers (chat_id, area, price, free, plan_id) values ($1, $2, $3, $4, $5)', [chat.id, place, out.delivery_price, free, !free && (v.chances?.used ?? 0) >= CHANCES ? planId : null]);
+    }
+    if (out.receive) await answerReady(q, chat.id, out.receive.order, out.receive.now, out.receive.when ?? '');
+    if (out.why_left) await keepReason(q, chat.id, out.why_left.reason, out.why_left.said ?? '');
+    if (out.more_chances === 'ask') await offerPlan(q, chat.id, chat);
+    if (out.more_chances === 'yes' && planId) await q('update chance_plans set yes_at = coalesce(yes_at, now()) where id = $1', [planId]);
+    if (out.price_for) {
+      const [old] = await q<{ id: string }>('update lessons set times_asked = times_asked + 1 where shop_id = $1 and answer is null and lower(place) = lower($2) returning id', [v.shop.id, out.price_for]);
+      const [lesson] = old ? [old] : await q<{ id: string }>('insert into lessons (shop_id, question, place) values ($1, $2, $3) returning id', [v.shop.id, `How much does your rider charge to ${out.price_for}, and what is the lowest they would take?`, out.price_for]);
+      await q('insert into lesson_chats values ($1, $2) on conflict do nothing', [lesson.id, chat.id]);
+    }
     if (out.ask_owner) {
       const question = String(out.ask_owner).slice(0, 300);
       const [old] = await q<{ id: string }>('update lessons set times_asked = times_asked + 1 where shop_id = $1 and answer is null and lower(question) = lower($2) returning id', [v.shop.id, question]);
@@ -83,7 +109,7 @@ function save(chat: ChatRow, v: View, out: Answered, seen: string) {
     const [m] = await q<{ id: string }>(`insert into messages (chat_id, who, body, shown, order_id) values ($1, 'agent', $2, $3, $4) returning id::text`,
       [chat.id, out.reply.trim(), picturesIn(v, out).map((i) => i.id), orderId]);
     await q('update chats set haggle = $2, draft = coalesce($3, draft), buyer = $4, answered_id = $5, stuck = false, tries = 0, changed_at = now() where id = $1',
-      [chat.id, JSON.stringify(haggleAfter(v, out)), o ? JSON.stringify(o) : null, String(o?.buyer_name || chat.buyer).slice(0, 60), seen]);
+      [chat.id, JSON.stringify(haggleAfter(v, out)), o ? JSON.stringify({ ...o, delivery: undefined }) : null, String(o?.buyer_name || chat.buyer).slice(0, 60), seen]);
     return m.id;
   });
 }
@@ -95,24 +121,24 @@ async function sayPlain(chatId: string, body: string, seen: string) {
   return m.id;
 }
 
-async function answerOnce(chat: ChatRow, ask: Ask): Promise<string | null> {
+async function answerOnce(chat: ChatRow, ask: Ask): Promise<{ id: string; plan?: string } | null> {
   for (let again = 0; ; again++) {
-    const { view, last } = await look(chat);
+    const { view, last, planId } = await look(chat);
     if (!last || BigInt(last.id) <= BigInt(chat.answered_id)) return null;
     if (view.shop.paused_at || view.shop.stopped_at) {
       // Someone who has just paid must still hear that the money came in.
-      if (last.who !== 'event' || !last.order_id) return sayPlain(chat.id, CLOSED, last.id);
+      if (last.who !== 'event' || !last.order_id) return { id: await sayPlain(chat.id, CLOSED, last.id) };
     }
     const [{ n }] = await run<{ n: number }>(`select count(*)::int as n from messages where chat_id = $1 and who = 'agent' and at > now() - interval '1 day'`, [chat.id]);
     if (n >= MOST_A_DAY) throw new Error('Too many messages in one day');
     const now = new Intl.DateTimeFormat('en-GB', { dateStyle: 'full', timeStyle: 'short', timeZone: 'Africa/Lagos' }).format(new Date());
     try {
       const out = await think(view, buyerPrompt(view, now), ask);
-      return await save(chat, view, out, last.id);
+      return { id: await save(chat, view, out, last.id, planId), plan: out.more_chances === 'yes' ? planId ?? undefined : undefined };
     } catch (e) {
       // Another buyer took the last one while this answer was being written. Look again and answer afresh.
       if (e instanceof SoldOut && again < 2) continue;
-      if (last.who === 'event' && last.order_id) return sayPlain(chat.id, 'We have your payment, thank you! We will message you here about the rest.', last.id);
+      if (last.who === 'event' && last.order_id) return { id: await sayPlain(chat.id, 'We have your payment, thank you! We will message you here about the rest.', last.id) };
       throw e;
     }
   }
@@ -132,10 +158,11 @@ export async function answer(chatId: string, { ask = askGemini, pause = 1500 }: 
     let failed = false;
     try {
       await new Promise((r) => setTimeout(r, pause));
-      const [chat] = await run<ChatRow>('select id, shop_id, app, buyer, haggle, draft, answered_id::text, taken_over from chats where id = $1', [chatId]);
+      const [chat] = await run<ChatRow>('select id, shop_id, app, app_user, buyer, haggle, draft, answered_id::text, taken_over from chats where id = $1', [chatId]);
       if (chat.taken_over) return;
       const message = await answerOnce(chat, ask);
-      if (message) await deliver(message);
+      if (message) await deliver(message.id);
+      if (message?.plan) await sendPlan(message.plan);
     } catch (e) {
       failed = true;
       console.error('Agent could not answer:', e instanceof Error ? e.message : e);
@@ -166,6 +193,22 @@ export async function passOn(shopId: string, lessonId: string, tools?: Tools) {
   for (const { chat_id } of chats) {
     await run(`insert into messages (chat_id, who, body) values ($1, 'event', $2)`, [chat_id, `The answer to “${lesson.question}” is: ${lesson.answer}`]);
     await answer(chat_id, tools);
+  }
+}
+
+/** The owner has put a charge on a new area. Buyers who were waiting for it get it, and the question to the owner is closed. */
+export async function tellNewArea(shopId: string, areaId: string, tools?: Tools) {
+  const [area] = await run<{ area: string; charge: number }>('select area, charge from delivery_areas where id = $1 and shop_id = $2', [areaId, shopId]);
+  if (!area) return;
+  const named = plain(area.area);
+  for (const l of await run<{ id: string; place: string }>('select id, place from lessons where shop_id = $1 and answer is null and place is not null', [shopId])) {
+    if (!plain(l.place).some((w) => named.includes(w))) continue;
+    const chats = await run<{ chat_id: string }>('delete from lesson_chats where lesson_id = $1 returning chat_id', [l.id]);
+    await run('delete from lessons where id = $1', [l.id]);
+    for (const { chat_id } of chats) {
+      await run(`insert into messages (chat_id, who, body) values ($1, 'event', $2)`, [chat_id, `Delivery to ${l.place} has a price now. It is under DELIVERY as ${area.area}: ${naira(area.charge)}. Give it to them.`]);
+      await answer(chat_id, tools);
+    }
   }
 }
 

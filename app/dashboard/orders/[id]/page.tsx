@@ -9,7 +9,8 @@ import { paidBy } from '@/lib/pay-text';
 import { myShop } from '@/lib/my-shop';
 import type { OrderStatus } from '@/lib/orders';
 import { messagesOf, ordersOf } from '@/lib/shop-data';
-import { advance, askRefund } from '../../actions';
+import { readyText } from '@/lib/ready';
+import { advance, askAgain, askRefund } from '../../actions';
 
 const PATH: [OrderStatus, string, string][] = [['paid', 'Pack it', 'Paid'], ['packed', 'Call the rider', 'Packed'], ['on_the_way', 'On its way', 'Sent out'], ['delivered', 'Delivered', 'Delivered']];
 const BUTTON: Partial<Record<OrderStatus, [OrderStatus, string]>> = { paid: ['packed', 'I have packed it'], packed: ['on_the_way', 'The rider has it'], on_the_way: ['delivered', 'It has been delivered'] };
@@ -24,6 +25,7 @@ export default async function OrderPage({ params }: { params: Promise<{ id: stri
   const next = BUTTON[order.status];
 
   const how = paidBy(order.method);
+  const ready = readyText(order);
 
   return (
     <DashPage title={`${order.buyer.split(' ')[0]}’s order`} sub={`Order ${order.number}, ${order.area === 'Pickup' ? 'to pick up' : `going to ${order.area}`}.`}>
@@ -37,12 +39,14 @@ export default async function OrderPage({ params }: { params: Promise<{ id: stri
             ))}
             {order.gift && <p className="pair"><span>It is a gift</span><b>Leave the price off</b></p>}
             {order.note && <p className="pair"><span>{order.note}</span></p>}
+            {ready && <p className="row"><Icon name="bike" /><b className="grow">{ready}</b></p>}
             {next && (
               <Form action={advance}>
                 <input type="hidden" name="id" value={order.id} /><input type="hidden" name="to" value={next[0]} />
-                <button className="btn">{next[1]} <Icon name="tick" /></button>
+                <button className="btn">{ready && !order.ready_at ? 'Send it anyway' : next[1]} <Icon name="tick" /></button>
               </Form>
             )}
+            {ready && !order.ready_at && <Form action={askAgain}><input type="hidden" name="id" value={order.id} /><button className="btn soft">Ask them again</button></Form>}
           </section>
           {talk.length > 0 && (
             <section className="card">

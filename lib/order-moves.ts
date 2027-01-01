@@ -3,6 +3,7 @@ import { inPidgin } from './agent/rules';
 import { run, type Run } from './db';
 import { naira } from './money';
 import { before, type OrderStatus } from './orders';
+import { askReady } from './ready';
 import { sayToBuyer } from './send';
 
 type Moved = { chat_id: string | null; number: number; area: string; total: number; test: boolean; place: string };
@@ -36,7 +37,9 @@ const PATH: OrderStatus[] = ['paid', 'packed', 'on_the_way', 'delivered'];
 export async function sendOn(shopId: string, orderId: string, to: 'packed' | 'on_the_way' | 'delivered', skip = false, q: Run = run) {
   const from = skip ? PATH.slice(0, PATH.indexOf(to)) : before(to).filter((s) => s !== 'refund_asked');
   const [o] = await q<Moved>(`update orders o set status = $3 where id = $2 and shop_id = $1 and status = any($4) ${BACK}`, [shopId, orderId, to, from]);
-  return tell(to, o);
+  // Before a rider goes anywhere, the buyer says whether they can receive it.
+  const ask = o && to === 'packed' ? await askReady(orderId, q) : null;
+  return ask ?? tell(to, o);
 }
 
 /** Sending real money back goes through Bachs, which is not connected yet, so this is for test orders only. */

@@ -136,6 +136,25 @@ export async function savedWays(order: { id: string; test: boolean }): Promise<W
   return { bank: rows.find((r) => r.bank)?.bank ?? null, url: rows.find((r) => r.url)?.url ?? null };
 }
 
+type Plan = { id: string; price: number; test: boolean };
+const planReference = (id: string) => `plan:${id}`;
+/** Bachs' page for more delivery chances. That money is Ahia's, so Ahia pays Bachs' charge. Asking twice gives the same page. Null when Bachs does not take it. */
+export async function planPage(p: Plan): Promise<string | null> {
+  if (!bachsTakes(p)) return null;
+  const [old] = await run<{ url: string | null }>('select url from chance_plans where id = $1', [p.id]);
+  if (old?.url) return old.url;
+  const made = await bachs('checkout-sessions', {
+    pricing: { currency: 'NGN', amount: p.price.toFixed(2) }, customer_bears_fee: false, reference: planReference(p.id), metadata: { plan_id: p.id }, expires_in_minutes: 1440,
+    ...(RECEIPTS && { customer: { email: RECEIPTS } }),
+  }, `plan_${p.id}`);
+  if (!made.checkout_url?.startsWith('https://') || !made.checkout_id) throw new Error('Bachs sent no payment page');
+  await run('update chance_plans set outside_id = $2, url = $3 where id = $1', [p.id, made.checkout_id, made.checkout_url]);
+  return made.checkout_url;
+}
+/** Whether the whole price of a plan has come in. */
+export const askPlan = async (p: { id: string; outside_id: string; price: number }) =>
+  isSettled(await bachs(`checkout-sessions/${encodeURIComponent(p.outside_id)}`), planReference(p.id), p.price);
+
 const DONE = ['succeeded', 'accepted', 'overpaid'];
 /** Whether Bachs says that this order's whole price has come in. The price stays in naira, whatever the buyer paid with. */
 export const isSettled = (s: Session, reference: string, total: number) =>

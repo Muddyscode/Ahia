@@ -127,7 +127,7 @@ test('the buyer pays the charge on a transfer, and the seller on card, OPay and 
 
 test('an account made before buyers paid the charge still asks for the price alone', async () => {
   const { payText } = await import('../lib/pay-text');
-  const o = { total: 22500, area: 'Yaba', address: '', phone: '', until: '3:05 pm', lines: [{ name: 'White sneakers', size: '43', quantity: 1 }] };
+  const o = { total: 22500, goods: 20000, delivery: 2500, area: 'Yaba', address: '', phone: '', until: '3:05 pm', lines: [{ name: 'White sneakers', size: '43', quantity: 1 }] };
   const text = payText(o, { bank_name: 'Test Bank', account_number: '3822402160', account_name: 'Ahia' });
   assert.match(text, /Transfer ₦22,500 to/);
   assert.doesNotMatch(text, /payment charge/);
@@ -268,7 +268,7 @@ test('a buyer on Telegram can pay without leaving the chat, and sees the order o
   const [m] = await run<{ id: string }>(`insert into messages (chat_id, who, body, order_id) values ($1, 'agent', 'All set.', $2) returning id::text`, [o.chat, o.id]);
   assert.equal(await deliver(m.id), true);
   const { text, reply_markup } = said.at(-1)!;
-  assert.match(text, /^All set\.\n\nWhite sneakers, size 43\nTo Yaba\.\n\nTransfer ₦22,843 to\nTest Bank\n3822402160\nAhia\n\nThat is ₦22,500 and a ₦343 payment charge\. This account is only for this order, until \d+:\d\d [ap]m\./);
+  assert.match(text, /^All set\.\n\nWhite sneakers, size 43\nTo Yaba\.\n\nGoods ₦20,000\nDelivery ₦2,500\n\nTransfer ₦22,843 to\nTest Bank\n3822402160\nAhia\n\nThat is ₦22,500 and a ₦343 payment charge\. This account is only for this order, until \d+:\d\d [ap]m\./);
   for (const price of ['₦22,843', '₦22,500']) assert.equal(text.split(price).length, 2, price);
   assert.deepEqual(reply_markup!.inline_keyboard, [
     [{ text: 'Copy the account number', copy_text: { text: '3822402160' } }],

@@ -10,14 +10,15 @@ export type OldBug = { what: string; file: string; find: string; put: string; sc
 const buyer = 'lib/agent/rules.ts';
 const buyerPrompt = 'lib/agent/prompt.ts';
 const answers = 'lib/agent/answer.ts';
+const moments = 'lib/agent/moments.ts';
 const owner = 'lib/owner/rules.ts';
 const ownerChat = 'lib/owner/chat.ts';
 const ownerPrompt = 'lib/owner/prompt.ts';
 
 export const OLD_BUGS: OldBug[] = [
   /* ---------- the buyer pays Bachs' charge on transfers, 29 December 2026 ---------- */
-  { what: 'charges the buyer on card and OPay', file: 'lib/bachs.ts', find: 'customer_bears_fee: false', put: "customer_bears_fee: way === 'page'" },
-  { what: 'charges a buyer twice for a transfer', file: 'lib/bachs.ts', find: 'customer_bears_fee: false', put: 'customer_bears_fee: true' },
+  { what: 'charges the buyer on card and OPay', file: 'lib/bachs.ts', find: 'customer_bears_fee: false, reference: referenceOf', put: "customer_bears_fee: way === 'page', reference: referenceOf" },
+  { what: 'charges a buyer twice for a transfer', file: 'lib/bachs.ts', find: 'customer_bears_fee: false, reference: referenceOf', put: 'customer_bears_fee: true, reference: referenceOf' },
   { what: 'tells the buyer to transfer less than the account takes', file: 'lib/pay-text.ts', find: 'const due = bank?.amount ?? o.total;', put: 'const due = o.total;' },
   { what: 'leaves the seller short after a transfer', file: 'lib/money.ts', find: 'Math.ceil(price / (1 - CHARGE.share))', put: 'Math.round(price * (1 + CHARGE.share))' },
   { what: 'sends back less than the buyer paid the second time', file: 'lib/bachs.ts', find: 'total: paid, back', put: 'total: c.total, back' },
@@ -62,7 +63,6 @@ export const OLD_BUGS: OldBug[] = [
   { what: 'does not say that the money came in', file: buyer, find: "if (justPaid(v) && ", put: "if (!v.talk.length && " },
   { what: 'asks for the same money twice', file: buyer, find: 'if (paysAgain(v, o)) return', put: 'if (paysAgain(v, o) && !v.orders.length) return' },
   { what: 'charges again for goods already paid for, with the next order', file: buyer, find: 'if (paidFor) return', put: 'if (paidFor && !v.orders.length) return' },
-  { what: 'splits off the delivery instead of one price', file: buyer, find: ' && !said.includes(String(total)) && !said.includes(short)) bad.push(', put: ' && !said) bad.push(' },
   { what: 'sends the pay button again after another question', file: buyer, find: 'const send_payment = out.send_payment && !(sent &&', put: 'const send_payment = out.send_payment && !(sent && out.reply === \'\' &&' },
   { what: 'asks "Shall we send payment?" and sends nothing', file: buyer, find: 'if (!out?.reply || out.send_payment || !ASKS_TO_SEND', put: 'if (!out?.reply || !out.send_payment || !ASKS_TO_SEND' },
   { what: 'the old payment still works after a change of mind', file: answers, find: 'else if (changedOrder(v, o)) await releaseUnpaid(q, chat.id);', put: '' },
@@ -78,7 +78,7 @@ export const OLD_BUGS: OldBug[] = [
   { what: '"10% off" puts the price up', file: owner, find: 'if (down && !up && n > 0)', put: 'if (down && up && n > 0)' },
   { what: '"sneakers 2k" adds 2,000 to the price', file: owner, find: "if (!down && !up) return 'the owner gave", put: "if (down && up) return 'the owner gave" },
   { what: '"up by 500" is done again after the next message', file: owner, find: "else if (now.length && !m.body.includes('?')) break;", put: '' },
-  { what: 'a new delivery charge is ignored without a word', file: owner, find: 'if (/\\d{3}|\\dk\\b/i.test(', put: 'if (/\\d{9}/i.test(' },
+  { what: 'a new delivery charge is ignored without a word', file: owner, find: 'undefined && /\\d{3}|\\dk\\b/i.test(', put: 'undefined && /\\d{9}/i.test(' },
   { what: 'free delivery, a charge of 0, gets lost', file: owner, find: "c.type === 'area' ? c.price ?? undefined", put: "c.type === 'area' ? c.price || undefined" },
   { what: 'a charge for Yaba changes Surulere and Ikeja too', file: owner, find: "if (area && area.area.includes(',')", put: "if (area && !area.area.includes(',')" },
   { what: 'makes up a figure', file: owner, find: 'if (n && !known.has(n))', put: 'if (n && known.has(n) && !n)' },
@@ -88,6 +88,18 @@ export const OLD_BUGS: OldBug[] = [
   { what: 'does not say that a price for "this week" stays', file: ownerChat, find: "lines.push('It stays like this until you text me to change it.')", put: 'lines.push()' },
   { what: 'makes up who asked a question', file: ownerPrompt, find: ' (who asked is not known here)', put: '' },
   { what: 'puts caps in the kitchen shop', file: ownerPrompt, find: 'a new item goes to the shop that sells that kind of thing: caps go to a clothes shop, never to a kitchen. ', put: '' },
+
+  /* ---------- delivery, confirming and money saved: guards that must not go, 1 January 2027 ---------- */
+  { what: 'gives away the least the rider takes on the first try', file: 'lib/delivery.ts', find: 'for (let step = c.used >= CHANCES ? STEPS.length - 1 : c.used;', put: 'for (let step = STEPS.length - 1;' },
+  { what: 'sells more chances that cannot lower the price', file: 'lib/delivery.ts', find: " && chancesLeft(c) === 0 && (a.lowest ?? a.full) < a.charge", put: ' && chancesLeft(c) === 0' },
+  { what: 'bargaining over the goods uses up a delivery chance', file: moments, find: "else if (!isFree(v, out) && !asksLess(v, a))", put: "else if (!isFree(v, out) && !a)" },
+  { what: 'promises a delivery price in words that the payment does not have', file: moments, find: 'if (told !== undefined) bad.push(', put: 'if (told === 1) bad.push(' },
+  { what: 'sends the rider to someone who said "tomorrow"', file: moments, find: 'if (out.receive?.now && !saysReady(said) && NOT_NOW.test(said))', put: 'if (out.receive?.now && !said)' },
+  { what: 'says that the rider has left when nobody has', file: moments, find: "if (packed && (out.reply ??", put: "if (!packed && (out.reply ??" },
+  { what: 'asks the same buyer twice why they left', file: 'lib/leavers.ts', find: "if ((await q(`select 1 from leavers where chat_id = $1", put: "if (!c.id && (await q(`select 1 from leavers where chat_id = $1" },
+  { what: 'writes to buyers in the middle of the night', file: 'lib/clock.ts', find: 'hourInLagos(at) >= from && hourInLagos(at) < until', put: 'from < until' },
+  { what: 'counts a trip as saved although the rider went', file: 'lib/saved.ts', find: " and not (o.status in ('on_the_way', 'delivered') and o.ready_at is null)", put: '' },
+  { what: 'counts slow payers as fake payments', file: 'lib/saved.ts', find: "(p.paid_at > o.created_at or p.status = 'waiting')", put: "p.status = 'waiting'" },
 
   /* ---------- the code itself ---------- */
   { what: 'half an edit: something is used that is not there', file: buyerPrompt, find: 'export function takesNow(', put: 'export function takesLater(' },

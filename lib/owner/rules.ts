@@ -148,9 +148,13 @@ export function checkChange(v: OwnerView, c: Change, trusted = false, together: 
       if (!area && !c.name?.trim()) return 'an area needs a name';
       // "Free delivery to Yaba" must not turn "Yaba, Surulere, Ikeja" into Yaba alone.
       if (area && area.area.includes(',') && c.name && c.name !== area.area && area.area.toLowerCase().includes(c.name.trim().toLowerCase())) return `${area.area} is one area with one charge; for ${c.name} alone, add a new area: leave id empty, and give shop, name and number`;
+      if (priceOf(c.lowest) !== undefined) {
+        if (!heard(c.lowest)) return 'the owner did not write that lowest price; leave it out or ask';
+        if (c.lowest! > (c.number ?? area?.charge ?? 0)) return 'the lowest the rider takes cannot be more than the charge';
+      }
       if (!area || c.number !== undefined) return count(c.number) && heard(c.number) ? '' : 'the owner did not write that charge; ask for it';
-      if (/\d{3}|\dk\b/i.test(v.talk.findLast((m) => m.who === 'owner')?.body ?? '') && !trusted) return 'the owner wrote a figure, so put the new charge in number';
-      return (c.takes && c.takes !== area.takes) || (c.name && c.name !== area.area) ? '' : 'this changes nothing about the area; put the new charge in number';
+      if (priceOf(c.lowest) === undefined && /\d{3}|\dk\b/i.test(v.talk.findLast((m) => m.who === 'owner')?.body ?? '') && !trusted) return 'the owner wrote a figure, so put the new charge in number';
+      return priceOf(c.lowest) !== undefined || (c.takes && c.takes !== area.takes) || (c.name && c.name !== area.area) ? '' : 'this changes nothing about the area; put the new charge in number';
     case 'remove_area': return area ? '' : `there is no delivery area ${c.id}`;
     case 'hold': case 'open':
       if (typeof c.on !== 'boolean') return `${c.type} needs on, true or false`;

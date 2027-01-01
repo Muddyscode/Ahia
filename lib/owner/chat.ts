@@ -1,6 +1,6 @@
 import 'server-only';
 import { createHash, randomBytes } from 'node:crypto';
-import { passOn, tellWaiting } from '@/lib/agent/answer';
+import { passOn, tellNewArea, tellWaiting } from '@/lib/agent/answer';
 import { askForOwner } from '@/lib/agent/gemini';
 import { all, run, type Run } from '@/lib/db';
 import { naira } from '@/lib/money';
@@ -145,14 +145,17 @@ async function apply(q: Run, v: OwnerView, c: Change): Promise<{ line: string; l
       await q('insert into lessons (shop_id, question, answer) values ($1, $2, $3)', [shop.id, c.question!.trim().slice(0, 200), c.text!.trim().slice(0, 600)]);
       return { line: `I will tell buyers${where}: “${c.text!.trim()}”` };
     case 'area': {
+      const lowest = priceOf(c.lowest) ?? null;
+      const down = (low: number | null, charge: number) => (low !== null && low < charge ? ` If they bargain, I will not go below ${naira(low)}.` : '');
       if (!area) {
-        await q('insert into delivery_areas (shop_id, area, charge, takes) values ($1, $2, $3, $4)', [shop.id, c.name!.trim().slice(0, 60), c.number, (c.takes ?? '').slice(0, 80)]);
-        return { line: `Delivery to ${c.name!.trim()}${where} is ${naira(c.number!)}${c.takes ? `, ${c.takes}` : ''}.` };
+        const [made] = await q<{ id: string }>('insert into delivery_areas (shop_id, area, charge, lowest, takes) values ($1, $2, $3, $4, $5) returning id', [shop.id, c.name!.trim().slice(0, 60), c.number, lowest, (c.takes ?? '').slice(0, 80)]);
+        return { line: `Delivery to ${c.name!.trim()}${where} is ${naira(c.number!)}${c.takes ? `, ${c.takes}` : ''}.${down(lowest, c.number!)}`, later: () => tellNewArea(shop.id, made.id) };
       }
-      const [now] = await q<{ area: string; charge: number; takes: string }>(
-        `update delivery_areas set area = coalesce(nullif($2, ''), area), charge = coalesce($3, charge), takes = coalesce(nullif($4, ''), takes) where id = $1 returning area, charge, takes`,
-        [area.id, (c.name ?? '').trim().slice(0, 60), c.number ?? null, (c.takes ?? '').slice(0, 80)]);
-      return { line: `Delivery to ${now.area} is ${naira(now.charge)}${now.takes ? `, ${now.takes}` : ''}.` };
+      const [now] = await q<{ area: string; charge: number; lowest: number | null; takes: string }>(
+        `update delivery_areas set area = coalesce(nullif($2, ''), area), charge = coalesce($3, charge), takes = coalesce(nullif($4, ''), takes), lowest = least(coalesce($5, lowest), coalesce($3, charge))
+         where id = $1 returning area, charge, lowest, takes`,
+        [area.id, (c.name ?? '').trim().slice(0, 60), c.number ?? null, (c.takes ?? '').slice(0, 80), lowest]);
+      return { line: `Delivery to ${now.area} is ${naira(now.charge)}${now.takes ? `, ${now.takes}` : ''}.${down(now.lowest, now.charge)}` };
     }
     case 'remove_area':
       await q('delete from delivery_areas where id = $1', [area!.id]);
@@ -176,7 +179,7 @@ async function apply(q: Run, v: OwnerView, c: Change): Promise<{ line: string; l
     case 'order': {
       const later = await sendOn(shop.id, order!.id, c.to!, true, q);
       if (!later) throw new Error('The order moved in the meantime');
-      return { line: `Order ${order!.number} for ${who(order!)} is ${c.to === 'on_the_way' ? 'on its way' : c.to}.`, later };
+      return { line: `Order ${order!.number} for ${who(order!)} is ${c.to === 'on_the_way' ? 'on its way' : c.to}.${c.to === 'packed' && order!.area !== 'Pickup' && ['tg', 'try'].includes(order!.app ?? 'try') && order!.chat_id ? ' I am asking whether they can receive it. Keep the rider until I tell you.' : ''}`, later };
     }
     case 'refund': {
       const later = await refundOrder(shop.id, order!.id, (c.text ?? '').slice(0, 300), q);

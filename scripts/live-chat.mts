@@ -1,7 +1,7 @@
 /**
  * Plays whole chats against Google's real models and prints them, so the wording can be read and judged.
  *   npm run live -- [model] [chat,chat]
- * PAY is a pretend payment. TEXT: is the owner running the shop by message in the middle of the chat. OWNER: is the owner's answer to the agent's question.
+ * PAY is a pretend payment. PACKED is the seller packing the order, so the buyer is asked whether they can receive it. TEXT: is the owner running the shop by message in the middle of the chat. OWNER: is the owner's answer to the agent's question.
  */
 import { mkdtempSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -18,9 +18,10 @@ const { askGemini } = await import('../lib/agent/gemini');
 const { answerOwner, openChat } = await import('../lib/owner/chat');
 const { askForOwner } = await import('../lib/agent/gemini');
 const { confirmPayment } = await import('../lib/payments');
+const { sendOn } = await import('../lib/order-moves');
 
 type Item = [name: string, about: string, price: number, lowest: number, stock: Record<string, number>];
-const SHOPS: Record<string, { name: string; sells: string; place: string; elsewhere: string; items: Item[]; areas: [string, number, string][]; facts: [string, string][] }> = {
+const SHOPS: Record<string, { name: string; sells: string; place: string; elsewhere: string; items: Item[]; areas: [string, number, string, number?][]; facts: [string, string][] }> = {
   fashion: {
     name: 'Stitch & Sole', sells: 'Clothes and shoes', place: 'Surulere, Lagos', elsewhere: 'We do not ship outside Nigeria.',
     items: [
@@ -30,7 +31,7 @@ const SHOPS: Record<string, { name: string; sells: string; place: string; elsewh
       ['Linen two-piece', "men's shirt and trousers, cream", 32000, 28000, { M: 2, L: 1, XL: 1 }],
       ['Leather palm slippers', "men's, brown, handmade", 14000, 12000, { 41: 1, 42: 2, 43: 1, 44: 0 }],
     ],
-    areas: [['Lekki, Ajah, Victoria Island, Ikoyi', 3000, 'same day if paid before 2pm, otherwise next day'], ['Lagos mainland', 2500, 'same day if paid before 2pm, otherwise next day'], ['Outside Lagos', 5000, '2 to 4 days']],
+    areas: [['Lekki, Ajah, Victoria Island, Ikoyi', 3000, 'same day if paid before 2pm, otherwise next day', 2000], ['Lagos mainland', 2500, 'same day if paid before 2pm, otherwise next day'], ['Outside Lagos', 5000, '2 to 4 days']],
     facts: [['Can I exchange it?', 'Yes, for another size within 2 days if unworn. No cash refund for change of mind.'], ['Do you wrap gifts?', 'Yes, free, and we can add a handwritten note.']],
   },
   food: {
@@ -77,6 +78,10 @@ const CHATS: Record<string, [shop: string, lines: string[]]> = {
   twice: ['gadgets', ['Good day. Do you have chargers for samsung?', 'does it work with iphone 12?', 'is it original', 'I need 3, best price for 3?', '27k for all', 'Surulere, 5 Adelabu street, 08022223333', 'PAY', 'I want one earbuds too, same address', 'PAY', 'can I return the charger if it is not fast']],
   angry: ['food', ['I ordered since morning and nobody has replied me', 'this is nonsense, you people are thieves', 'give me your manager number', 'ok sorry. do you have egusi', 'one, to yaba. 3 Herbert Macaulay 08099998888', 'PAY', 'cancel it, I dont want again']],
   haggle: ['fashion', ['how much is the ankara dress', 'ah too much. 10k', '12k last', 'ok 15k', 'size 12, i will pick it up myself. 08030001111, Ngozi']],
+  // Delivery with a price of its own, 1 January 2027
+  delivery: ['fashion', ['do you have the white sneakers in 43', 'yes i want it', 'yes deliver it. Lekki', 'ah delivery is too much', 'do 2,200 for the delivery', 'ok. 5 Admiralty Way, 08030001111', 'PAY', 'PACKED', 'not now o, tomorrow morning', 'i am home now']],
+  rider: ['fashion', ['una get linen L', 'oya', 'carry am come Ikoyi', 'rider money too cost', 'abeg reduce am small', '24 Bourdillon road, 08030001111', 'PAY', 'PACKED', 'yes send am']],
+  faraway: ['gadgets', ['earbuds dey?', 'i want one, deliver it to me', 'I am in Cotonou', 'can you not send it there']],
 };
 
 async function open(key: string) {
@@ -89,7 +94,7 @@ async function open(key: string) {
     for (const [size, left] of Object.entries(stock)) await run('insert into stock values ($1, $2, 0, $3)', [i.id, size, left]);
     await run(`insert into photos (item_id, type, bytes) values ($1, 'image/jpeg', '\\x00')`, [i.id]);
   }
-  for (const [area, charge, takes] of s.areas) await run('insert into delivery_areas (shop_id, area, charge, takes) values ($1, $2, $3, $4)', [shop.id, area, charge, takes]);
+  for (const [area, charge, takes, lowest] of s.areas) await run('insert into delivery_areas (shop_id, area, charge, takes, lowest) values ($1, $2, $3, $4, $5)', [shop.id, area, charge, takes, lowest ?? null]);
   for (const [q, a] of s.facts) await run('insert into lessons (shop_id, question, answer) values ($1, $2, $3)', [shop.id, q, a]);
   const [chat] = await run<{ id: string }>(`insert into chats (shop_id, app, app_user) values ($1, 'try', 'live') returning id`, [shop.id]);
   await openChat(o.id);
@@ -134,11 +139,16 @@ async function play(name: string) {
         await show(true);
         continue;
       }
-      out.push(line.startsWith('OWNER') || line === 'PAY' ? line : `BUYER: ${line}`);
+      out.push(line.startsWith('OWNER') || line === 'PAY' || line === 'PACKED' ? line : `BUYER: ${line}`);
       if (line === 'PAY') {
         const [o] = await run<{ id: string }>(`select id from orders where chat_id = $1 and status = 'waiting'`, [chat]);
         if (!o) { out.push('  !! nothing to pay'); continue; }
         await confirmPayment(o.id);
+      } else if (line === 'PACKED') {
+        const [o] = await run<{ id: string }>(`select id from orders where chat_id = $1 and status = 'paid' limit 1`, [chat]);
+        await (o && (await sendOn(shop, o.id, 'packed')))?.();
+        await show();
+        continue;
       } else if (line.startsWith('OWNER: ')) {
         const asked = await run<{ id: string; question: string }>('update lessons set answer = $2 where shop_id = $1 and answer is null returning id, question', [shop, line.slice(7)]);
         for (const l of asked) { out.push(`  asked: ${l.question}`); await passOn(shop, l.id, { ask, pause: 0 }); }

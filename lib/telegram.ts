@@ -3,6 +3,7 @@ import { answer } from './agent/answer';
 import { BACHS_ON } from './bachs';
 import { run } from './db';
 import { TEST_MODE } from './env';
+import { settlePlan } from './chances';
 import { confirmPayment } from './payments';
 import { connectTelegram, ownerOf, readOwner } from './owner/chat';
 import { telegram } from './telegram-api';
@@ -29,6 +30,12 @@ async function chatWith(shopId: string, person: string, from: Person) {
 export async function receive(u: Update): Promise<Later> {
   if (u.callback_query) {
     const { id, from, data } = u.callback_query;
+    const plan = /^plan:([0-9a-f-]{36})$/.exec(data ?? '')?.[1];
+    if (plan) {
+      const [its] = TEST_MODE && !BACHS_ON ? await run(`select 1 from chance_plans where id = $1 and test and yes_at is not null and app = 'tg' and app_user = $2`, [plan, String(from.id)]) : [];
+      const open = its ? await settlePlan(plan) : false;
+      return async () => { await telegram('answerCallbackQuery', { callback_query_id: id, text: open ? 'Payment received' : 'This payment is no longer open' }).catch(() => {}); };
+    }
     const order = /^pay:([0-9a-f-]{36})$/.exec(data ?? '')?.[1];
     // Stands in for Bachs while there is no key, and only for the person the order belongs to.
     const [mine] = TEST_MODE && !BACHS_ON && order

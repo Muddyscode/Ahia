@@ -1,17 +1,23 @@
+import type { BuyerArea, Chances } from '@/lib/delivery';
 import { naira, toTransfer } from '@/lib/money';
-import type { Area, ItemRow, ShopRow } from '@/lib/shop-data';
+import type { ItemRow, ShopRow } from '@/lib/shop-data';
 import { COUNTED, type OrderStatus } from '@/lib/orders';
+import { checkMoments, tidyMoments, type Reason, type Receive } from './moments';
 
 /** Everything the agent may know in one chat, read fresh before every answer. */
 export type View = {
   shop: ShopRow;
   items: ItemRow[];
-  areas: Area[];
+  /** What delivery costs this buyer now, with what they have bargained for. */
+  areas: BuyerArea[];
+  chances?: Chances;
+  /** They went quiet, and we have asked what stopped them. */
+  leaver?: boolean;
   /** Fixed answers the owner taught it. */
   lessons: { question: string; answer: string }[];
   /** Questions already passed to the owner. */
   asked: string[];
-  orders: { number: number; status: OrderStatus; area: string; address?: string; phone?: string; paid_at?: Date | string | null; total: number; lines: { name: string; size: string; quantity: number }[] }[];
+  orders: { number: number; status: OrderStatus; area: string; address?: string; phone?: string; paid_at?: Date | string | null; total: number; /** Whether they have said that a packed order can come now. */ ready?: 'asked' | 'later' | 'yes' | null; lines: { name: string; size: string; quantity: number }[] }[];
   waits: string[];
   haggle: Record<string, Haggle>;
   draft: Draft | null;
@@ -21,6 +27,8 @@ export type Haggle = { round: number; said?: number };
 export type Draft = {
   items?: { id: string; option?: string; qty: number; unit_price: number }[];
   buyer_name?: string; area?: string; address?: string; phone?: string; receiver?: string; gift?: boolean; note?: string; when?: string;
+  /** A delivery price agreed in this very message. Set by code, never read from the model. */
+  delivery?: number;
 };
 export type Answered = {
   reply: string;
@@ -36,6 +44,16 @@ export type Answered = {
   refund?: { order: number; reason: string } | null;
   /** Another size for something they have paid for. It works until the shop packs it. */
   change_size?: { order: number; id: string; from: string; to: string } | null;
+  /** They bargained over delivery in their latest message: what we ask for it now. */
+  delivery_price?: number | null;
+  /** They want delivery to a place that has no charge yet. The owner gets the question. */
+  price_for?: string | null;
+  /** Whether a packed order can be received now. */
+  receive?: Receive | null;
+  /** What stopped them from buying, once we have asked. */
+  why_left?: { reason: Reason; said?: string } | null;
+  /** They want more chances than a month has: we tell them what that costs, or they have said yes to it. */
+  more_chances?: 'ask' | 'yes' | null;
 };
 
 /** A short name for an item in the prompt. It stays the same between messages. */
@@ -76,7 +94,15 @@ function swapped(v: View, o: Draft) {
   }
 }
 /** Models write "Yaba" for "Yaba, Surulere, Ikeja", or leave out the size of something that has none. Both are clear enough. */
-export function tidy(v: View, out: Answered): Answered {
+export function findArea(v: View, name?: string | null) {
+  const said = String(name ?? '').toLowerCase().trim();
+  if (!said) return;
+  const fits = v.areas.filter((a) => same(a.area, said));
+  const near = fits.length ? fits : v.areas.filter((a) => a.area.toLowerCase().includes(said) || said.includes(a.area.toLowerCase()));
+  return near.length === 1 ? near[0] : undefined;
+}
+export function tidy(v: View, answer: Answered): Answered {
+  const out = tidyMoments(v, answer);
   const o = out?.order;
   if (!o || typeof o !== 'object') return out;
   const items = list(o.items).map((l) => {
@@ -88,12 +114,8 @@ export function tidy(v: View, out: Answered): Answered {
   const pickup = pickupOf(v.shop);
   let area = o.area;
   if (pickup && /pick\s?-?up/.test(said)) area = pickup;
-  else if (said) {
-    const fits = v.areas.filter((a) => same(a.area, said));
-    const near = fits.length ? fits : v.areas.filter((a) => a.area.toLowerCase().includes(said) || said.includes(a.area.toLowerCase()));
-    if (near.length === 1) area = near[0].area;
-  }
-  const order = { ...o, items, area };
+  else area = findArea(v, said)?.area ?? area;
+  const order = { ...o, items, area, delivery: out.delivery_price ?? undefined };
   const change_size = out.send_payment ? swapped(v, order) : undefined;
   if (change_size) return { ...out, reply: inPidgin(v.talk) ? `No wahala, e don be size ${change_size.to}. You no go pay again.` : `Done, it is size ${change_size.to} now. Nothing more to pay.`, order: null, send_payment: false, change_size };
   // One payment button is enough, unless they ask for it again or the order has changed.
@@ -102,7 +124,7 @@ export function tidy(v: View, out: Answered): Answered {
   const send_payment = out.send_payment && !(sent && !again && sent.total === totalOf(v, order) && sent.area === (area ?? '') && sameGoods(v, order, sent));
   return { ...out, order, send_payment };
 }
-export const totalOf = (v: View, o: Draft) => list(o.items).reduce((t, l) => t + l.unit_price * l.qty, 0) + (v.areas.find((a) => a.area === o.area)?.charge ?? 0);
+export const totalOf = (v: View, o: Draft) => list(o.items).reduce((t, l) => t + l.unit_price * l.qty, 0) + (o.delivery ?? v.areas.find((a) => a.area === o.area)?.charge ?? 0);
 
 /** Where an order goes, as it is kept in the records. */
 export const addressOf = (o: Draft) => [o.receiver && `for ${o.receiver}`, o.address].filter(Boolean).join(', ').slice(0, 300);
@@ -143,6 +165,10 @@ export function offerFor(v: View, i: ItemRow) {
 }
 
 const lately = (v: View) => v.talk.filter((m) => m.who === 'buyer').slice(-3).map((m) => m.body.toLowerCase());
+/** "I have paid", while nothing has come in. A question or a promise is not one. */
+export const saysTheyPaid = (v: View) =>
+  /\b(i(['’]ve| have| don)?( already| just)? (paid|sent (it|the money)|transferred|transfer am|pay am)|(payment|transfer) (sent|successful|done|made)|don (pay|transfer|send am)|(see|check) (the|my|your) (alert|receipt))\b/i.test(v.talk.filter((m) => m.who === 'buyer').at(-1)?.body ?? '')
+  && !/\b(once|when|if|after|will|not|never|haven)\b|n['’]t\b/i.test(v.talk.filter((m) => m.who === 'buyer').at(-1)?.body ?? '');
 const HEALTH = /allerg|react(s|ion)? to|intoleran|pregnan|diabet|asthma|ulcer|medical condition/;
 /**
  * A wrong word about an allergy can put someone in hospital, and the model does guess. So until the owner has written
@@ -246,9 +272,13 @@ function wrongPrice(v: View, o: Draft, reply: string) {
   const total = totalOf(v, o);
   const plain = reply.replace(/(?:\+?234|0)[\d\s]{9,13}/g, '');
   // With the payment charge it is another right figure: the one under the message.
-  const parts = [total, toTransfer(total), ...v.areas.map((a) => a.charge), ...list(o.items).flatMap((l) => [l.unit_price, l.unit_price * l.qty, byCode(v, l.id)?.price ?? 0])];
-  const totals = sentences(plain).filter((x) => /\b(total|in all|everything|altogether|deliver\w*)\b/i.test(x) && pricesIn(x).length > 0 && !pricesIn(x).some((p) => p === total || p === toTransfer(total))).flatMap(pricesIn);
-  return totals.find((n) => !v.areas.some((a) => a.charge === n)) ?? pricesIn(plain).find((n) => !parts.includes(n));
+  const charges = [...v.areas.map((a) => a.charge), ...(o.delivery === undefined ? [] : [o.delivery])];
+  const goodsTotal = total - (o.delivery ?? v.areas.find((a) => a.area === o.area)?.charge ?? 0);
+  const parts = [total, toTransfer(total), goodsTotal, ...charges, ...list(o.items).flatMap((l) => [l.unit_price, l.unit_price * l.qty, byCode(v, l.id)?.price ?? 0])];
+  const totals = sentences(plain).filter((x) => /\b(total|in all|everything|altogether|deliver\w*)\b/i.test(x) && pricesIn(x).length > 0 && !pricesIn(x).some((p) => p === total || p === toTransfer(total))
+    // "₦20,000 and ₦2,500 for delivery" names the two parts, which is fine.
+    && !(pricesIn(x).some((p) => charges.includes(p)) && pricesIn(x).every((p) => parts.includes(p)))).flatMap(pricesIn);
+  return totals.find((n) => !charges.includes(n)) ?? pricesIn(plain).find((n) => !parts.includes(n));
 }
 /** The order under the message has the right total. If the model gets it wrong twice, leaving its sentence out beats leaving the buyer waiting. */
 function dropWrong(v: View, out: Answered): Answered {
@@ -307,6 +337,7 @@ export function check(v: View, out: Answered): string[] {
     if (!(Number(h.price) >= low)) bad.push(`${item.name} cannot go below ${naira(low)} in this message`);
   }
 
+  bad.push(...checkMoments(v, out));
   if (!out.send_payment) return bad;
   const o = out.order;
   if (!o || !list(o.items).length) return [...bad, 'send_payment needs a full order'];
@@ -332,7 +363,7 @@ export function check(v: View, out: Answered): string[] {
   }
   const pickup = pickupOf(v.shop);
   const areas = [...v.areas.map((a) => a.area), ...(pickup ? [pickup] : [])];
-  if (!areas.includes(o.area ?? '')) bad.push(areas.length ? `area must be exactly one of: ${areas.join(' | ')}` : 'this shop has not said where it delivers yet; ask the owner with ask_owner');
+  if (!areas.includes(o.area ?? '')) bad.push(areas.length ? `area must be exactly one of: ${areas.join(' | ')}${v.shop.ask_new_areas ? '; if they want it somewhere else, put that place in price_for and leave send_payment false' : ''}` : 'this shop has not said where it delivers yet; ask the owner with ask_owner');
   else if (!o.address && o.area !== pickup) bad.push('address is missing');
   // Many shops deliver to the very place they are in, so the model mixes the two up.
   else if (o.area === pickup && !v.talk.some((m) => PICKS_UP.test(m.body) && (m.who === 'buyer' || (m.who === 'agent' && m.body.includes('?'))))) bad.push('the buyer has not said that they will pick it up; use the delivery area that fits their address, or ask');
@@ -371,13 +402,8 @@ export function sellsBadly(v: View, out: Answered): string[] {
     bad.push(`do not ask whether to send payment; if everything needed is known, fill in order, set send_payment to true ${missing.length ? `. Not right in order yet: ${missing.join('; ')}` : ''}`);
   }
   if (/\bfull name\b/i.test(out.reply)) bad.push('do not ask for a full name; any name is enough, and a name is not needed to send payment');
-  if (out.send_payment && out.order && !open) {
-    const total = totalOf(v, out.order);
-    const short = `${total / 1000}k`;
-    const said = out.reply.replace(/[,\s]/g, '').toLowerCase();
-    // The order and its total stand under the message, so it need not say a price. If it does, it has to be the whole one.
-    if (/₦\s?\d|\b\d+k\b/i.test(out.reply) && !said.includes(String(total)) && !said.includes(short)) bad.push(`give the buyer one price for everything, ${naira(total)}, and do not split off the delivery`);
-  } else {
+  // The goods, the delivery and the total stand under a message with a payment, so its own words need no price.
+  if (!(out.send_payment && out.order && !open)) {
     if (!open && !paid && /\b(button|card|link)\b/i.test(out.reply) && /\bpay/i.test(out.reply)) bad.push('it talks about a way to pay, but none has been sent; set send_payment to true if everything is known, or ask for what is missing');
     const bought = out.order && v.orders.some((o) => isPaid(o) && sameGoods(v, out.order!, o));
     if (!open && !bought && out.order && !check(v, { ...out, send_payment: true }).length) bad.push('everything needed is known, so set send_payment to true now, instead of asking again; if they asked something, answer that too');
@@ -455,6 +481,7 @@ export async function think(v: View, prompt: string, ask: Ask): Promise<Answered
   const said = v.talk.filter((m) => m.who === 'buyer').at(-1)?.body.slice(0, 300) ?? '';
   return {
     reply: 'One moment, let me sort this out for you. I will message you here.',
+    receive: second?.receive?.now ? second.receive : null,
     ask_owner: `A buyer wrote: "${said}" I was not sure what to answer. What should I tell them?`,
   };
 }

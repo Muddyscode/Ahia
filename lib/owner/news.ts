@@ -2,6 +2,9 @@ import 'server-only';
 import { MOST_TRIES, tryStuck } from '@/lib/agent/answer';
 import { all, run } from '@/lib/db';
 import { naira } from '@/lib/money';
+import { askLeavers } from '@/lib/leavers';
+import { followReady } from '@/lib/ready';
+import { savedLines, savedOf } from '@/lib/saved';
 import { lastWeek, missedToday, soldToday } from '@/lib/shop-data';
 import { deliverToOwner, lookAtShops, sayToOwner } from './chat';
 import type { Desk } from './rules';
@@ -34,6 +37,7 @@ async function shopReport(d: Desk, when: 'today' | 'week', name: boolean) {
     if (finished.length) lines.push(`Finished: ${and(finished.slice(0, 5))}${finished.length > 5 ? `, and ${finished.length - 5} more` : ''}.`);
     if (missed.length) lines.push(`People asked for ${and(missed)}, which you do not have.`);
   }
+  lines.push(...savedLines(await savedOf(d.shop.id, when === 'week' ? 6 : 0)));
   const waiting = needs(d);
   if (waiting.length) lines.push(`Waiting for you: ${and(waiting)}.`);
   return (name ? `${d.shop.name}\n` : '') + lines.join('\n');
@@ -51,6 +55,11 @@ export async function alerts(ownerId: string) {
     for (const l of d.lessons) if (!l.answer) found.push([`question:${l.id}`, `${from}a buyer is waiting for an answer. “${l.question}” What should I tell them?`]);
     for (const o of d.orders) if (o.status === 'refund_asked') found.push([`refund:${o.id}:${o.refund_reason}`, `${from}order ${o.number} needs a refund decision: ${naira(o.goods_total + o.delivery)} for ${o.buyer}.${o.refund_reason ? ` “${o.refund_reason}”` : ''} Should I send it back?`]);
     for (const o of d.orders) if (o.twice) found.push([`twice:${o.id}`, `${from}${o.buyer} paid twice for order ${o.number}, and Bachs cannot send the second ${naira(o.twice_paid ?? o.goods_total + o.delivery)} back by itself. Please return it to them.`]);
+    for (const o of d.orders) if (o.status === 'packed' && o.ready_asked_at) {
+      if (o.ready_at) found.push([`ready:${o.id}`, `${from}${o.buyer} can receive order ${o.number} now. The rider can go.`]);
+      else if (o.ready_note) found.push([`later:${o.id}:${o.ready_note}`, `${from}${o.buyer} cannot receive order ${o.number} now. They said: “${o.ready_note}” Keep the rider back, and I will tell you when they are ready.`]);
+      else if (o.held_at) found.push([`quiet:${o.id}:${o.ready_times}`, `${from}${o.buyer} has not answered about order ${o.number}, so I have put it on hold. Keep the rider back. You can still send it if you know that they are there.`]);
+    }
     const stuck = await run<{ id: string; buyer: string; last: string; body: string }>(
       `select c.id, c.buyer, m.id::text as last, m.body from chats c join lateral (select id, body from messages where chat_id = c.id and who = 'buyer' order by id desc limit 1) m on true
        where c.shop_id = $1 and c.stuck and c.tries >= $2 and not c.taken_over and c.app <> 'try'`, [d.shop.id, MOST_TRIES]);
@@ -85,6 +94,8 @@ export async function tellOwners() {
   try {
     await endOfDay();
     await tryStuck();
+    await followReady();
+    await askLeavers();
     for (const { owner_id } of await run<{ owner_id: string }>('select owner_id from owner_chats')) await alerts(owner_id);
   } finally {
     shared.ahiaTelling = false;

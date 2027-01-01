@@ -8,7 +8,7 @@ import { sendTelegram } from './telegram-api';
 /** What an open order needs to be paid, or null once its time is up. */
 export const toPay = async (orderId: string) =>
   (await run<ToPay & { test: boolean }>(
-    `select o.goods_total + o.delivery as total, o.area, o.address, o.phone, o.test, trim(to_char(o.hold_until at time zone 'Africa/Lagos', 'FMHH12:MI am')) as until,
+    `select o.goods_total + o.delivery as total, o.goods_total as goods, o.delivery, o.area, o.address, o.phone, o.test, trim(to_char(o.hold_until at time zone 'Africa/Lagos', 'FMHH12:MI am')) as until,
        (select json_agg(json_build_object('name', l.name, 'size', l.size, 'quantity', l.quantity)) from order_lines l where l.order_id = o.id) as lines
      from orders o where o.id = $1 and o.status = 'waiting' and o.hold_until > now()`, [orderId])).at(0) ?? null;
 export type Payment = { id: string; order: ToPay & { test: boolean }; ways: Ways | null };
