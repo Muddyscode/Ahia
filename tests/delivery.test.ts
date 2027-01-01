@@ -28,7 +28,7 @@ after(() => fake.close());
 
 const load = async () => ({
   ...(await import('../lib/db')), ...(await import('../lib/agent/answer')), ...(await import('../lib/telegram')), ...(await import('../lib/ready')), ...(await import('../lib/leavers')),
-  ...(await import('../lib/saved')), ...(await import('../lib/order-moves')), ...(await import('../lib/payments')), ...(await import('../lib/chances')), ...(await import('../lib/owner/news')), ...(await import('../lib/owner/chat')),
+  ...(await import('../lib/saved')), ...(await import('../lib/order-moves')), ...(await import('../lib/payments')), ...(await import('../lib/chances')), ...(await import('../lib/owner/news')), ...(await import('../lib/riders')), ...(await import('../lib/owner/chat')),
 });
 /** 10 in the morning in Lagos, today, so the tests give the same answer at any hour. */
 const TEN = () => { const d = new Date(); d.setUTCHours(9, 0, 0, 0); return d; };
@@ -44,7 +44,8 @@ async function shop() {
   const [s] = await run<{ id: string }>(`insert into shops (owner_id, slug, name, sells, place, opened_at) values ($1, $2, 'Ziva', '{Shoes}', 'Yaba', now()) returning id`, [o.id, `del-${n}`]);
   const [i] = await run<{ id: string }>(`insert into items (shop_id, name, price, lowest) values ($1, 'White sneakers', 20000, 15000) returning id`, [s.id]);
   await run(`insert into stock values ($1, '43', 0, 9)`, [i.id]);
-  await run(`insert into delivery_areas (shop_id, area, courier, charge, lowest) values ($1, 'Lekki', 'Kunle', 3000, 2000), ($1, 'Ajah', 'Kunle', 4000, 3000), ($1, 'Yaba', 'Kunle', 1500, null)`, [s.id]);
+  const [r] = await run<{ id: string }>(`insert into riders (shop_id, name) values ($1, 'Kunle') returning id`, [s.id]);
+  await run(`insert into delivery_areas (shop_id, area, charge, lowest) values ($1, 'Lekki', 3000, 2000), ($1, 'Ajah', 4000, 3000), ($1, 'Yaba', 1500, null)`, [s.id]);
   const write = (from: number, text: string) => receive({ update_id: ++update, message: { message_id: ++update, from: { id: from, first_name: 'Bisi' }, chat: { id: from, type: 'private' }, text } });
   await write(at, `/start ${await newLink(o.id)}`);
   const buyer = async (from: number) => {
@@ -64,7 +65,7 @@ async function shop() {
     };
   };
   return {
-    id: s.id, owner: o.id, code: i.id.slice(0, 8), buyer, told: () => sent.filter((m) => m.chat_id === String(at)).map((m) => m.text),
+    id: s.id, owner: o.id, rider: r.id, write, code: i.id.slice(0, 8), buyer, told: () => sent.filter((m) => m.chat_id === String(at)).map((m) => m.text),
     order: (area = 'Lekki', more: object = {}) => ({ items: [{ id: i.id.slice(0, 8), option: '43', qty: 1, unit_price: 20000 }], area, address: '5 Admiralty Way', phone: '08030001111', ...more }),
     ownerSays: async (text: string, a: Partial<OwnerAnswer>) => {
       const { answerOwner } = await load();
@@ -80,7 +81,8 @@ type Buyer = Awaited<ReturnType<Shop['buyer']>>;
 /** Buys the sneakers, pays, and the seller packs them. */
 async function packed(s: Shop, b: Buyer, more: object = {}) {
   const { run, confirmPayment, sendOn } = await load();
-  await b.say('43, deliver to Lekki', { reply: 'All set.', order: s.order('Lekki', more), send_payment: true });
+  await b.say('43, deliver to Lekki', { reply: TWO_PRICES, order: s.order('Lekki', more) });
+  await b.say('no, keep my chance', { reply: 'All set.', order: s.order('Lekki', { ...more, use_chance: false }), send_payment: true });
   const [o] = await run<{ id: string; number: number }>(`select id, number from orders where chat_id = $1 and status = 'waiting'`, [b.id]);
   await confirmPayment(o.id);
   await b.say('ok', { reply: 'We have your payment, thank you.' });
@@ -90,119 +92,188 @@ async function packed(s: Shop, b: Buyer, more: object = {}) {
   return { ...o, row, later: (hours: number) => run(`update orders set ready_asked_at = ready_asked_at - make_interval(hours => $2), ready_again_at = ready_again_at - make_interval(hours => $2) where id = $1`, [o.id, hours]) };
 }
 
-test('the delivery price comes down in three steps, and only the third reaches the least the rider takes', async () => {
-  const { areaFor, deliveryLow, planHelps } = await import('../lib/delivery');
-  const a = { id: '', area: 'Lekki', courier: '', charge: 3000, lowest: 2000, takes: '' };
-  const low = (used: number, won?: number, extra = 0) => deliveryLow(areaFor(a, won), { used, extra, plan: null });
-  assert.deepEqual([low(0), low(1), low(2)], [2600, 2250, 2000]);
-  assert.equal(low(1, 2200), 2000, 'a chance always brings the price down, or there is none to use');
-  assert.equal(low(3, undefined, 5), 2000, 'a paid chance goes straight to the lowest');
-  assert.equal(deliveryLow(areaFor({ ...a, charge: 500, lowest: 450 }), { used: 0, extra: 0, plan: null }), 450);
-  assert.equal(areaFor({ ...a, lowest: 2400 }, 2100).charge, 2400, 'the rider takes more now');
-  assert.equal(areaFor({ ...a, charge: 1900, lowest: 1500 }, 2100).charge, 1900, 'nobody pays more than everybody else');
-  assert.equal(areaFor({ ...a, lowest: null }).charge, 3000);
-  const spent = { used: 3, extra: 0, plan: 'can' as const };
-  assert.deepEqual([planHelps(areaFor(a), spent), planHelps(areaFor(a, 2000), spent), planHelps(areaFor({ ...a, lowest: null }), spent)], [true, false, false], 'nobody pays for chances that cannot lower the price');
+test('a chance is one delivery at the rider’s lowest price, and nothing in between', async () => {
+  const { chancesLeft, lowOf, planHelps, withChance } = await import('../lib/delivery');
+  const a = { id: '', area: 'Lekki', courier: '', charge: 4000, lowest: 3000, takes: '' };
+  const c = (used: number, extra = 0, plan: 'can' | null = null) => ({ used, extra, plan });
+  assert.deepEqual([0, 1, 2, 3].map((used) => withChance(a, c(used))), [3000, 3000, 3000, null]);
+  assert.equal(withChance(a, c(3, 10)), 3000, 'a paid chance does the same');
+  assert.equal(chancesLeft(c(1, 10)), 12);
+  assert.deepEqual([lowOf({ ...a, lowest: null }), lowOf({ ...a, lowest: 4000 })], [null, null]);
+  assert.deepEqual([planHelps(a, c(3, 0, 'can')), planHelps(a, c(2, 0, 'can')), planHelps({ ...a, lowest: null }, c(3, 0, 'can'))], [true, false, false], 'nobody pays for chances that cannot lower the price');
 });
 
-test('a buyer bargains over delivery three times a month, keeps what they won, and the secret lowest is never told', async () => {
+const TWO_PRICES = 'Delivery to Lekki is ₦3,000, or ₦2,000 if you use 1 of your 3 chances this month. Use one?';
+/** Buys one pair to an area and pays, with or without a chance. */
+async function buys(s: Shop, b: Buyer, use_chance: boolean, area = 'Lekki', offer = TWO_PRICES) {
+  const { run, confirmPayment } = await load();
+  await b.say(`I want another 43 to ${area}`, { reply: offer, order: s.order(area, { address: '' }) });
+  await b.say(use_chance ? 'yes use it' : 'no, keep my chance', { reply: 'All set.', order: s.order(area, { use_chance }), send_payment: true });
+  const [o] = await run<{ id: string; delivery: number; delivery_full: number; chance: boolean; plan_id: string | null }>(`select * from orders where chat_id = $1 and status = 'waiting'`, [b.id]);
+  await confirmPayment(o.id);
+  await b.say('ok', { reply: 'We have your payment, thank you.' });
+  return o;
+}
+test('a buyer sees both prices, and the lower one costs a chance only when they pay', async () => {
   const s = await shop();
+  const { run, confirmPayment } = await load();
   const b = await s.buyer(1);
-  const first = await b.say('the sneakers in 43, deliver to Lekki', { reply: 'Delivery to Lekki is ₦3,000.', order: s.order('Lekki', { address: '' }) });
-  assert.match(first[0], /- Lekki: delivery ₦3,000\. If they ask for less delivery money .* down to ₦2,600 and no lower.*one of the 3 chances/);
-  assert.doesNotMatch(/^DELIVERY\n[^]*?\n\n/m.exec(first[0])![0], /2,000|2000/);
+  const first = await b.say('the sneakers in 43, deliver to Lekki', { reply: TWO_PRICES, order: s.order('Lekki', { address: '' }) });
+  assert.match(first[0], /- Lekki: delivery ₦3,000, or ₦2,000 if they use one of the 3 chances they have left/);
   assert.match(first[0], /- Yaba: delivery ₦1,500, fixed, no discount/);
-
-  const greedy = await b.say('delivery too much, do 2k', { reply: '2k is fine for delivery', delivery_price: 2000 }, { reply: 'We can do ₦2,600 for delivery.', delivery_price: 2600 });
-  assert.match(greedy[1], /delivery to Lekki cannot go below ₦2,600/);
-  const next = await b.say('ok 2,300 for delivery', { reply: 'Delivery ₦2,300 then.', delivery_price: 2300 });
-  assert.match(next[0], /- Lekki: delivery ₦2,600 \(they bargained for this/);
-  assert.match(next[0], /₦2,300 is good, so say yes to it/);
-  await b.say('hmm rider money still high', { reply: 'Last for delivery is ₦2,000.', delivery_price: 2000 });
-  const { run } = await load();
-  await b.say('ok 5 Admiralty Way 08030001111', { reply: 'All set.', order: s.order(), send_payment: true });
-  const [o] = await run<{ delivery: number; goods_total: number }>('select * from orders where chat_id = $1', [b.id]);
-  assert.deepEqual([o.goods_total, o.delivery], [20000, 2000]);
+  await b.say('yes. 5 Admiralty Way 08030001111', { reply: 'All set.', order: s.order('Lekki', { use_chance: true }), send_payment: true });
+  const [o] = await run<{ id: string; delivery: number; delivery_full: number; chance: boolean }>('select * from orders where chat_id = $1', [b.id]);
+  assert.deepEqual([o.delivery, o.delivery_full, o.chance], [2000, 3000, true]);
   assert.match(b.last().text, /Goods ₦20,000\nDelivery ₦2,000/);
-
-  // A new month.
-  await run(`update delivery_offers set at = at - interval '32 days' where chat_id = $1`, [b.id]);
-  assert.match((await b.say('hi again', {}))[0], /- Lekki: delivery ₦3,000\..*one of the 3 chances/);
+  assert.match((await b.say('wait', {}))[0], /one of the 3 chances/, 'nothing is used up until they pay');
+  await confirmPayment(o.id);
+  assert.match((await b.say('thanks', { reply: 'We have your payment, thank you.' }))[0], /one of the 2 chances/);
+  await run(`update orders set status = 'refunded' where id = $1`, [o.id]);
+  assert.match((await b.say('hi', {}))[0], /one of the 3 chances/, 'the chance goes back with the money');
+  await run(`update orders set status = 'delivered', paid_at = paid_at - interval '32 days' where id = $1`, [o.id]);
+  assert.match((await b.say('hi again', {}))[0], /one of the 3 chances/, 'a new month');
 });
 
-test('a price agreed in the same message as the payment is the price they pay', async () => {
+test('nobody spends a chance they were not asked about, and no other delivery price exists', async () => {
   const s = await shop();
   const { run } = await load();
   const b = await s.buyer(2);
-  await b.say('43 to Lekki', { reply: 'Delivery is ₦3,000.', order: s.order('Lekki', { address: '' }) });
-  await b.say('do 2,700 for delivery and I pay now. 5 Admiralty Way 08030001111', { reply: 'Okay, ₦2,700 for delivery.', delivery_price: 2700, order: s.order(), send_payment: true });
-  assert.deepEqual((await run<{ delivery: number }>('select delivery from orders where chat_id = $1', [b.id])).map((o) => o.delivery), [2700]);
-  assert.equal((await run<{ draft: { delivery?: number } }>('select draft from chats where id = $1', [b.id]))[0].draft.delivery, undefined, 'an old agreement must not come back later');
+  const silent = await b.say('43 to Lekki, 5 Admiralty Way 08030001111', { reply: 'All set.', order: s.order('Lekki', { use_chance: false }), send_payment: true }, { reply: TWO_PRICES, order: s.order() });
+  assert.match(silent[1], /ask first whether they want to use one of their chances, which makes delivery ₦2,000 instead of ₦3,000/);
+  const between = await b.say('do 2,500', { reply: 'Delivery can be ₦2,500.' }, { reply: 'Delivery is ₦2,000 with a chance.' });
+  assert.match(between[1], /delivery to Lekki is ₦3,000, or ₦2,000 with one of their chances, not ₦2,500/);
+  await b.say('no, keep it for next time', { reply: 'All set.', order: s.order('Lekki', { use_chance: false }), send_payment: true });
+  assert.deepEqual((await run<{ delivery: number; chance: boolean }>('select delivery, chance from orders where chat_id = $1', [b.id])), [{ delivery: 3000, chance: false }]);
+  const fresh = await s.buyer(3);
+  await fresh.say('43 to Lekki', { reply: 'Delivery to Lekki is ₦3,000.', order: s.order() });
+  await fresh.say('the delivery is too much', { reply: 'With a chance, delivery is ₦2,000. All set.', order: s.order(), send_payment: true });
+  assert.deepEqual((await run<{ delivery: number }>('select delivery from orders where chat_id = $1', [fresh.id])), [{ delivery: 2000 }], 'asking for less is a yes to a chance');
 });
 
-test('bargaining over the goods never uses up a delivery chance, and nobody is undercut', async () => {
-  const s = await shop();
-  const { run } = await load();
-  const b = await s.buyer(3);
-  await b.say('43 to Lekki', { reply: 'The sneakers are ₦20,000.', order: s.order() });
-  const wrong = await b.say('last price for the sneakers?', { reply: '₦18,000, and delivery ₦2,600.', delivery_price: 2600 }, { reply: '₦18,000 for you.', haggling: [{ id: s.code, price: 18000 }] });
-  assert.match(wrong[1], /have not asked for a lower delivery price/);
-  const words = await b.say('ok', { reply: 'Delivery is ₦2,500 then.' }, { reply: 'Okay.' });
-  assert.match(words[1], /delivery to Lekki is ₦3,000, not ₦2,500/);
-  const taken = await b.say('delivery 2,800', { reply: 'Delivery ₦2,600.', delivery_price: 2600 }, { reply: 'Delivery ₦2,800 works.', delivery_price: 2800 });
-  assert.match(taken[1], /offered ₦2,800 for delivery themselves/);
-  assert.equal((await run('select 1 from delivery_offers where chat_id = $1', [b.id])).length, 1);
+test('bargaining over the goods never uses a delivery chance', async () => {
+  const { tidy } = await import('../lib/agent/rules');
+  const v = view({}, ['buyer', '43 to Lekki'], ['agent', 'The sneakers are ₦20,000. Is that fine?'], ['buyer', 'too much, last price?']);
+  assert.equal(tidy(v, { reply: 'x', order: { area: 'Lekki' } }).order!.use_chance, undefined);
+  v.talk.push({ who: 'buyer', body: 'the delivery is too much', shown: [] });
+  assert.equal(tidy(v, { reply: 'x', order: { area: 'Lekki' } }).order!.use_chance, true);
 });
 
-/** Uses up the three chances on Lekki. */
-async function spend(s: Shop, b: Buyer) {
-  await b.say('43 to Lekki', { reply: 'Delivery to Lekki is ₦3,000.', order: s.order() });
-  for (const price of [2600, 2250, 2000]) await b.say('reduce the delivery', { reply: `Delivery ₦${price.toLocaleString('en-NG')}.`, delivery_price: price });
-}
-test('after three chances the price stands, and more are offered only where they can help', async () => {
+test('after three chances the normal price stands, and more are offered only where they help', async () => {
   const s = await shop();
   const { run } = await load();
   const b = await s.buyer(4);
-  await spend(s, b);
-  await b.say('reduce the delivery again', { reply: 'Delivery to Lekki stays at ₦2,000.' });
-  assert.equal((await run('select 1 from chance_plans where app_user = $1', ['4'])).length, 0, 'the price is at its lowest, so there is nothing to sell them');
-
-  await b.say('what of Ajah', { reply: 'Delivery to Ajah is ₦4,000.', order: s.order('Ajah') });
-  const p = await b.say('ah, reduce the delivery', { reply: 'Delivery can be ₦3,200.', delivery_price: 3200 });
-  assert.match(p[0], /used their 3 chances to bargain over delivery this month/);
-  assert.equal(b.last().text, 'You have used your 3 delivery chances for this month, so delivery stays at ₦4,000. ₦500 gives you 10 more for 30 days, in any shop on Ahia. Do you want that?');
-
+  for (let i = 0; i < 3; i++) assert.equal((await buys(s, b, true)).delivery, 2000);
+  const p = await b.say('another 43 to Lekki', { reply: 'Delivery to Lekki is ₦2,000.', order: s.order() }, { reply: 'Delivery to Lekki is ₦3,000.', order: s.order() });
+  assert.match(p[0], /- Lekki: delivery ₦3,000\. They have used their 3 chances this month/);
+  assert.match(p[1], /delivery to Lekki is ₦3,000, not ₦2,000/);
+  await b.say('ah, reduce the delivery', { reply: 'Hmm.', order: s.order() });
+  assert.equal(b.last().text, 'You have used your 3 delivery chances for this month, so delivery stays at ₦3,000. ₦1,500 gives you 10 more for 30 days, in any shop on Ahia. With one, this delivery is ₦2,000. Do you want that?');
   await b.say('no thanks', { reply: 'No problem.' });
-  await b.say('but reduce the delivery na', { reply: 'Delivery stays at ₦4,000.' });
-  assert.equal(b.last().text, 'Delivery stays at ₦4,000.', 'it is offered once');
+  await b.say('but reduce the delivery na', { reply: 'Delivery stays at ₦3,000.' });
+  assert.equal(b.last().text, 'Delivery stays at ₦3,000.', 'it is offered once');
+  await b.say('deliver to Yaba then', { reply: 'Delivery to Yaba is ₦1,500.', order: s.order('Yaba', { use_chance: true }), send_payment: true });
+  assert.deepEqual((await run<{ delivery: number; chance: boolean }>(`select delivery, chance from orders where chat_id = $1 and status = 'waiting'`, [b.id])), [{ delivery: 1500, chance: false }]);
 });
 
-test('more chances are paid for once, work in every shop, and run out', async () => {
+test('ten more chances are paid for once, work in every shop, and run out', async () => {
   const s = await shop();
   const { run, settlePlan, planCounts } = await load();
   const b = await s.buyer(5);
-  await spend(s, b);
-  await b.say('deliver to Ajah instead', { reply: 'Delivery to Ajah is ₦4,000.', order: s.order('Ajah') });
+  for (let i = 0; i < 3; i++) await buys(s, b, true);
+  await b.say('43 to Ajah', { reply: 'Delivery to Ajah is ₦4,000.', order: s.order('Ajah') });
   await b.say('reduce the delivery', { reply: 'Hmm.' });
   await b.say('ok', { reply: 'Okay.' });
   const button = b.last().reply_markup!.inline_keyboard[0][0];
-  assert.equal(button.text, 'Pay ₦500');
+  assert.equal(button.text, 'Pay ₦1,500');
   await (await s.tap(999, button.callback_data!))!();
   assert.doesNotMatch(b.last().text, /payment is in/, 'only the buyer can pay');
   await (await s.tap(5, button.callback_data!))!();
   assert.match(b.last().text, /^Your payment is in, thank you\. You have 10 more delivery chances until \d+ \w+\./);
   assert.equal(await settlePlan(button.callback_data!.slice(5)), false, 'the same payment twice counts once');
 
-  const now = await b.say('do 3k for the delivery', { reply: 'Delivery ₦3,000 it is.', delivery_price: 3000 });
-  assert.match(now[0], /- Ajah: delivery ₦4,000\. .*₦3,000 and no lower.*one of the 10 chances/);
+  const o = await buys(s, b, true, 'Ajah', 'Delivery to Ajah is ₦4,000, or ₦3,000 with a chance. Use one?');
+  assert.deepEqual([o.delivery, o.plan_id], [3000, button.callback_data!.slice(5)]);
   const other = await shop();
   const same = await other.buyer(5);
-  await spend(other, same);
-  assert.match((await same.say('Ajah', { order: other.order('Ajah') }))[0], /- Ajah: delivery ₦4,000\. .*one of the 9 chances/, 'their own three in the new shop come first');
+  assert.match((await same.say('hello', {}))[0], /one of the 12 chances/, 'three of its own in the new shop, and nine paid ones');
+  assert.equal((await buys(other, same, true)).plan_id, null, 'the free ones go first');
   await run(`update chance_plans set ends_at = now() - interval '1 minute' where app_user = '5'`);
-  assert.match((await same.say('hello', {}))[0], /- Ajah: delivery ₦4,000\. They have used their 3 chances/);
+  assert.match((await same.say('hello', {}))[0], /one of the 2 chances/);
+  assert.match((await b.say('hello', {}))[0], /- Ajah: delivery ₦4,000\. They have used their 3 chances/);
   const counts = await planCounts();
   assert.ok(counts.offered >= 1 && counts.paid >= 1 && counts.yes >= counts.paid, JSON.stringify(counts));
+});
+
+test('the rider hears about a paid order at once, and gets the address only when the buyer is ready', async () => {
+  const other = await shop();
+  const s = await shop();
+  const { run, riderLink, tellRiders, sendOn, refundOrder } = await load();
+  const at = 7777;
+  const heard = () => sent.filter((m) => m.chat_id === String(at)).map((m) => m.text);
+  const b = await s.buyer(31);
+  const o = await packed(s, b);
+  await tellRiders();
+  assert.equal(heard().length, 0, 'not connected yet');
+  const link = (await riderLink(s.id, s.rider))!;
+  assert.equal(await riderLink(other.id, s.rider), null, 'only the seller’s own rider');
+  await (await s.write(at, `/start ${link}`))!();
+  assert.match(heard()[0], /^Hello Kunle\. You are connected as a rider for Ziva\./);
+  await (await s.write(at, `/start ${link}`))!();
+  assert.match(heard()[1], /was used already/);
+
+  await Promise.all([tellRiders(), tellRiders()]);
+  assert.equal(heard().length, 3);
+  assert.match(heard()[2], new RegExp(`order ${o.number}\\. It is paid\\.\\nCollect at Yaba, going to Lekki\\. ₦3,000 for the trip\\.\\nPlease do not leave yet`));
+  assert.doesNotMatch(heard()[2], /Admiralty|0803/, 'nobody is home yet');
+  await b.say('not now, tomorrow', { reply: 'No problem.', receive: { order: o.number, now: false, when: 'tomorrow' } });
+  await tellRiders();
+  assert.equal(heard().length, 3);
+  await b.say('I dey house now', { reply: 'Thank you.', receive: { order: o.number, now: true, when: '' } });
+  await tellRiders();
+  await tellRiders();
+  assert.deepEqual(heard().slice(3), [`Order ${o.number} from Ziva can go now.\nTo 5 Admiralty Way, Bisi, 08030001111.`]);
+
+  const off = await packed(s, await s.buyer(32));
+  await tellRiders();
+  await refundOrder(s.id, off.id, 'They changed their mind');
+  await tellRiders();
+  assert.equal(heard().at(-1), `Order ${off.number} from Ziva is not going out any more. Please leave it.`);
+  const anyway = await packed(s, await s.buyer(33));
+  await sendOn(s.id, anyway.id, 'on_the_way');
+  await tellRiders();
+  assert.match(heard().at(-1)!, /can go now/, 'the seller sent it anyway');
+  await run(`update orders set test = false, rider_told_at = null, rider_go_at = null where id = $1`, [anyway.id]);
+  const before = heard().length;
+  await tellRiders();
+  assert.equal(heard().length, before, 'real riders are not written to yet');
+});
+
+test('a buyer who does not want delivery picks one of the seller’s places, and sees it under the payment', async () => {
+  const s = await shop();
+  const { run, confirmPayment, sendOn } = await load();
+  await run(`insert into pickup_places (shop_id, name, address) values ($1, 'Mile 1 shop', '12 Ikwerre Road'), ($1, 'Garrison', '3 Aba Road')`, [s.id]);
+  const b = await s.buyer(34);
+  const vague = await b.say('43, I will pick it up', { reply: 'All set.', order: s.order('Pickup', { address: 'pickup' }), send_payment: true }, { reply: 'Mile 1 shop or Garrison?' });
+  assert.match(vague[0], /- Pickup at Mile 1 shop: free.*It is at Mile 1 shop, 12 Ikwerre Road\n- Pickup at Garrison/);
+  assert.match(vague[1], /area must be exactly one of: .*Pickup at Mile 1 shop \| Pickup at Garrison/);
+  await b.say('Garrison', { reply: 'All set.', order: s.order('pickup at garrison', { address: 'pickup' }), send_payment: true });
+  const [o] = await run<{ id: string; number: number; area: string; address: string; delivery: number }>('select * from orders where chat_id = $1', [b.id]);
+  assert.deepEqual([o.area, o.address, o.delivery], ['Pickup', 'Garrison, 3 Aba Road', 0]);
+  assert.match(b.last().text, /You pick it up at Garrison, 3 Aba Road\./);
+  await confirmPayment(o.id);
+  await (await sendOn(s.id, o.id, 'packed'))!();
+  assert.equal(b.last().text, `Your order ${o.number} is packed and ready to pick up at Garrison, 3 Aba Road.`);
+});
+
+test('delivery stays inside the seller’s state, and nothing is paid at the door', async () => {
+  const s = await shop();
+  const { run } = await load();
+  const b = await s.buyer(35);
+  assert.doesNotMatch((await b.say('hi', {}))[0], /We deliver only inside/);
+  await run(`update shops set state = 'Lagos' where id = $1`, [s.id]);
+  const [p] = await b.say('do you deliver to Kano, pay on delivery', { reply: 'We deliver only inside Lagos.' });
+  assert.match(p, /We deliver only inside Lagos State/);
+  assert.match(p, /There is no cash and no paying at the door/);
 });
 
 test('a place with no price goes to the seller once, and the buyer gets the answer', async () => {
@@ -215,7 +286,7 @@ test('a place with no price goes to the seller once, and the buyer gets the answ
   assert.equal(s.told().filter((t) => /How much does your rider charge to Epe town, and what is the lowest/.test(t)).length, 1);
   const before = b.heard();
   const line = await s.ownerSays('5k to Epe, last 4k', { changes: [{ type: 'area', name: 'Epe town', number: 5000, lowest: 4000 }] });
-  assert.equal(line, 'Delivery to Epe town is ₦5,000. If they bargain, I will not go below ₦4,000.');
+  assert.equal(line, 'Delivery to Epe town is ₦5,000. With a chance, it is ₦4,000.');
   assert.deepEqual(await run('select charge, lowest from delivery_areas where shop_id = $1 and area = $2', [s.id, 'Epe town']), [{ charge: 5000, lowest: 4000 }]);
   assert.equal((await run('select 1 from lessons where shop_id = $1 and answer is null', [s.id])).length, 0);
   const [event] = await run<{ body: string }>(`select body from messages where chat_id = $1 and who = 'event' order by id desc limit 1`, [b.id]);
@@ -354,10 +425,9 @@ test('each reason gets something done about it, and a sale that comes back is co
   assert.match(p[0], /They went quiet before buying/);
   assert.equal(await reason(cost), 'price');
 
-  await rider.say('na the delivery', { reply: 'We can bring delivery down to ₦2,600.', delivery_price: 2600, why_left: { reason: 'delivery' } });
-  assert.deepEqual(await run('select price, free from delivery_offers where chat_id = $1', [rider.id]), [{ price: 2600, free: true }]);
-  const later = await rider.say('ok 5 Admiralty Way 08030001111', { reply: 'All set.', order: s.order(), send_payment: true });
-  assert.match(later[0], /one of the 3 chances/, 'it used up none of theirs');
+  const d = await rider.say('na the delivery', { reply: 'With a chance, delivery is ₦2,000. Use one?', why_left: { reason: 'delivery' } });
+  assert.match(d[0], /if DELIVERY shows a lower price with a chance, offer to use one/);
+  const later = await rider.say('yes. 5 Admiralty Way 08030001111', { reply: 'All set.', order: s.order('Lekki', { use_chance: true }), send_payment: true });
   assert.doesNotMatch(later[0], /They went quiet before buying/);
 
   const t = await trust.say('I no sure say una legit', { reply: 'You pay into an account made for your order alone.' });
@@ -380,7 +450,7 @@ test('goods count as kept only when a buyer said they had paid, and nothing ever
   const { run, savedOf, confirmPayment } = await load();
   const { releaseUnpaid } = await import('../lib/shop-data');
   const over = async (b: Buyer) => { await run(`update orders set hold_until = now() - interval '1 minute' where chat_id = $1 and status = 'waiting'`, [b.id]); await releaseUnpaid(); };
-  const buy = async (b: Buyer) => b.say('43 to Lekki', { reply: 'All set.', order: s.order(), send_payment: true });
+  const buy = async (b: Buyer) => b.say('43 to Yaba', { reply: 'All set.', order: s.order('Yaba'), send_payment: true });
   const [liar, slow, silent] = [await s.buyer(18), await s.buyer(19), await s.buyer(20)];
   for (const b of [liar, slow, silent]) await buy(b);
   await liar.say('I have paid, see the alert', { reply: 'It has not come in yet.' });
@@ -416,7 +486,7 @@ test('the evening report says what was saved, and says nothing when nothing was'
 /** What the rules see, without a database. */
 const view = (more: Partial<View>, ...lines: [who: string, body: string][]) => ({
   shop: { pickup: true, place: 'Ikeja', ask_new_areas: true }, items: [], lessons: [], asked: [], orders: [], waits: [], haggle: {}, draft: null,
-  areas: [{ id: '', area: 'Lekki', courier: '', charge: 3000, full: 3000, lowest: 2000, takes: '' }], talk: lines.map(([who, body]) => ({ who, body, shown: [] })), ...more,
+  areas: [{ id: '', area: 'Lekki', courier: '', charge: 3000, lowest: 2000, takes: '' }], talk: lines.map(([who, body]) => ({ who, body, shown: [] })), ...more,
 } as unknown as View);
 test('a place that is not known is never priced, and is asked about only once', async () => {
   const { check, tidy } = await import('../lib/agent/rules');

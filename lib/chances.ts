@@ -2,33 +2,34 @@ import 'server-only';
 import { sayToBuyer } from './send';
 import { askPlan, BACHS_ON, planPage } from './bachs';
 import { all, run, type Run } from './db';
-import { areaFor, PLAN, type Chances } from './delivery';
+import { CHANCES_IN, PLAN, type Chances } from './delivery';
 import { TEST_MODE } from './env';
 import { naira } from './money';
-import type { Area } from './shop-data';
 import { telegram } from './telegram-api';
 
-/** Chances start again on the 1st, in Lagos. */
+/** The chances of a month start again on the 1st, in Lagos. */
 const MONTH = `date_trunc('month', now() at time zone 'Africa/Lagos') at time zone 'Africa/Lagos'`;
 type Person = { app: string; app_user: string };
 
-/** What one buyer pays for delivery in one shop, and how often they may still bargain over it this month. */
-export async function deliveryFor(chatId: string, person: Person, areas: Area[]): Promise<{ areas: ReturnType<typeof areaFor>[]; chances: Chances; planId: string | null }> {
-  const [offers, [plan]] = await Promise.all([
-    run<{ area: string; price: number; counts: boolean }>(`select area, price, not free and plan_id is null as counts from delivery_offers where chat_id = $1 and at >= ${MONTH}`, [chatId]),
-    PLAN.on && person.app === 'tg' ? run<{ id: string; left: number; paid: boolean; fresh: boolean }>(
-      `select p.id, p.extra - (select count(*)::int from delivery_offers o where o.plan_id = p.id) as left, p.paid_at is not null as paid, p.offered_at > now() - interval '1 day' as fresh
-       from chance_plans p where p.app = $1 and p.app_user = $2
-         and case when p.paid_at is null then p.offered_at > now() - interval '30 days' else p.ends_at > now() and p.extra > (select count(*) from delivery_offers o where o.plan_id = p.id) end
-       order by p.paid_at is not null desc, p.offered_at desc limit 1`, [person.app, person.app_user]) : [],
-  ]);
-  const won = new Map<string, number>();
-  for (const o of offers) won.set(o.area, Math.min(won.get(o.area) ?? Infinity, o.price));
+/** A delivery at the lowest price uses its chance when it is paid. If the money goes back, so does the chance. Another open order holds one. */
+const USED = `o.chance and (o.status not in ('waiting', 'cancelled', 'refunded') or o.status = 'waiting' and o.hold_until > now() and o.chat_id <> $1)`;
+
+/** How often one buyer may still have delivery at the lowest price. */
+export async function chancesFor(chatId: string, shopId: string, person: Person): Promise<{ chances: Chances; planId: string | null }> {
   const on = PLAN.on && person.app === 'tg';
+  const [[free], [plan]] = await Promise.all([
+    run<{ used: number }>(
+      `select count(*)::int as used from orders o join chats c on c.id = o.chat_id
+       where c.app = $2 and c.app_user = $3 and ($4::uuid is null or c.shop_id = $4) and o.plan_id is null and coalesce(o.paid_at, now()) >= ${MONTH} and ${USED}`,
+      [chatId, person.app, person.app_user, CHANCES_IN === 'shop' ? shopId : null]),
+    on ? run<{ id: string; left: number; paid: boolean; fresh: boolean }>(
+      `select * from (select p.id, p.extra - (select count(*)::int from orders o where o.plan_id = p.id and ${USED}) as left, p.paid_at is not null as paid,
+         p.offered_at > now() - interval '1 day' as fresh, p.offered_at, p.ends_at from chance_plans p where p.app = $2 and p.app_user = $3) p
+       where case when paid then ends_at > now() and p.left > 0 else offered_at > now() - interval '30 days' end order by paid desc, offered_at desc limit 1`, [chatId, person.app, person.app_user]) : [],
+  ]);
   return {
-    areas: areas.map((a) => areaFor(a, won.get(a.area))),
     // Somebody who let the offer go is not asked again for 30 days.
-    chances: { used: offers.filter((o) => o.counts).length, extra: plan?.paid ? plan.left : 0, plan: !on ? null : !plan ? 'can' : plan.paid ? 'paid' : plan.fresh ? 'offered' : null },
+    chances: { used: free.used, extra: plan?.paid ? plan.left : 0, plan: !on ? null : !plan ? 'can' : plan.paid ? 'paid' : plan.fresh ? 'offered' : null },
     planId: plan?.id ?? null,
   };
 }
@@ -51,7 +52,7 @@ export async function settlePlan(planId: string) {
   const p = await all(async (q) => (await q<{ chat_id: string | null; extra: number; until: string }>(
     `update chance_plans set paid_at = now(), ends_at = now() + make_interval(days => days) where id = $1 and paid_at is null
      returning chat_id, extra, trim(to_char((now() + make_interval(days => days)) at time zone 'Africa/Lagos', 'FMDD FMMonth')) as until`, [planId]))[0]);
-  if (p?.chat_id) await sayToBuyer(p.chat_id, `Your payment is in, thank you. You have ${p.extra} more delivery chances until ${p.until}. What delivery price do you have in mind?`);
+  if (p?.chat_id) await sayToBuyer(p.chat_id, `Your payment is in, thank you. You have ${p.extra} more delivery chances until ${p.until}. Each one gives you delivery at the lower price. Should we use one for this order?`);
   return Boolean(p);
 }
 

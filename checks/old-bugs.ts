@@ -25,7 +25,7 @@ export const OLD_BUGS: OldBug[] = [
   /* ---------- found on the real Bachs sandbox with the real model, 29 December 2026 ---------- */
   { what: 'takes the house number for how many they want', file: buyer, find: '(l.qty > 1 && !wantsSeveral(v, o)', put: '(l.qty > 99 && !wantsSeveral(v, o)' },
   { what: 'asks for the money again when they change the size after paying', file: buyer, find: 'const change_size = out.send_payment ? swapped(v, order) : undefined;', put: 'const change_size = out.send_payment ? undefined : swapped(v, order);' },
-  { what: 'charges for pickup when the buyer asked for delivery', file: buyer, find: 'else if (o.area === pickup && !v.talk.some(', put: 'else if (o.area === null && !v.talk.some(' },
+  { what: 'charges for pickup when the buyer asked for delivery', file: buyer, find: 'else if (collects && !v.talk.some(', put: 'else if (!o.area && !v.talk.some(' },
   { what: 'says one total and asks for another', file: buyer, find: 'if (wrong !== undefined) bad.push(', put: 'if (wrong === 1) bad.push(' },
   { what: 'says that an order is packed when it has only been paid', file: buyer, find: '|once|when|(will|to) (be|get)|go (be|pack|', put: '|once|when|will|go|go (be|pack|' },
   { what: 'says "one moment" to someone who has just paid', file: buyer, find: '  if (justPaid(v)) return {', put: '  if (!v.talk.length) return {' },
@@ -90,9 +90,14 @@ export const OLD_BUGS: OldBug[] = [
   { what: 'puts caps in the kitchen shop', file: ownerPrompt, find: 'a new item goes to the shop that sells that kind of thing: caps go to a clothes shop, never to a kitchen. ', put: '' },
 
   /* ---------- delivery, confirming and money saved: guards that must not go, 1 January 2027 ---------- */
-  { what: 'gives away the least the rider takes on the first try', file: 'lib/delivery.ts', find: 'for (let step = c.used >= CHANCES ? STEPS.length - 1 : c.used;', put: 'for (let step = STEPS.length - 1;' },
-  { what: 'sells more chances that cannot lower the price', file: 'lib/delivery.ts', find: " && chancesLeft(c) === 0 && (a.lowest ?? a.full) < a.charge", put: ' && chancesLeft(c) === 0' },
-  { what: 'bargaining over the goods uses up a delivery chance', file: moments, find: "else if (!isFree(v, out) && !asksLess(v, a))", put: "else if (!isFree(v, out) && !a)" },
+  { what: 'gives the lowest delivery price after the chances are gone', file: 'lib/delivery.ts', find: '(chancesLeft(c) ? lowOf(a) : null)', put: 'lowOf(a)' },
+  { what: 'a chance is used up before anybody has paid', file: 'lib/chances.ts', find: " and o.chat_id <> $1)`;", put: ')`;' },
+  { what: 'spends a chance that the buyer was not asked about', file: moments, find: "if (out.send_payment && low !== null && typeof out.order?.use_chance !== 'boolean')", put: "if (out.send_payment && low === 1)" },
+  { what: 'tells the rider where the buyer lives before the buyer is ready', file: 'lib/riders.ts', find: 'going to ${j.area}.', put: 'going to ${j.address}.' },
+  { what: 'writes to real riders before Michael says so', file: 'lib/riders.ts', find: ' and o.test and o.${mark} is null and o.area', put: ' and o.${mark} is null and o.area' },
+  { what: 'sends the rider on a "not now"', file: 'lib/riders.ts', find: "(o.status = 'packed' and o.ready_at is not null or", put: "(o.status = 'packed' or" },
+  { what: 'sells more chances that cannot lower the price', file: 'lib/delivery.ts', find: ' && chancesLeft(c) === 0 && lowOf(a) !== null', put: ' && chancesLeft(c) === 0' },
+  { what: 'bargaining over the goods uses up a delivery chance', file: moments, find: '(ABOUT_DELIVERY.test(said) || ABOUT_DELIVERY.test(lastOf(v, \'agent\'))) && ', put: '' },
   { what: 'promises a delivery price in words that the payment does not have', file: moments, find: 'if (told !== undefined) bad.push(', put: 'if (told === 1) bad.push(' },
   { what: 'sends the rider to someone who said "tomorrow"', file: moments, find: 'if (out.receive?.now && !saysReady(said) && NOT_NOW.test(said))', put: 'if (out.receive?.now && !said)' },
   { what: 'says that the rider has left when nobody has', file: moments, find: "if (packed && (out.reply ??", put: "if (!packed && (out.reply ??" },

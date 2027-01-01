@@ -262,7 +262,7 @@ test('Pidgin only for buyers who write it', async () => {
 async function view(...lines: string[]) {
   const item = { id: '12345678-0000', name: 'iPhone 12', about: '', price: 330000, lowest: 315000, photo: null, sizes: [{ size: 'one', left: 1 }] };
   return {
-    shop: { pickup: true, place: 'Ikeja' }, items: [item], areas: [{ id: '', area: 'Yaba, Surulere', courier: '', charge: 2000, full: 2000, lowest: null, takes: '' }, { id: '', area: 'Lekki', courier: '', charge: 3000, full: 3000, lowest: null, takes: '' }],
+    shop: { pickup: true, place: 'Ikeja' }, items: [item], areas: [{ id: '', area: 'Yaba, Surulere', courier: '', charge: 2000, lowest: null, takes: '' }, { id: '', area: 'Lekki', courier: '', charge: 3000, lowest: null, takes: '' }],
     lessons: [], asked: [], orders: [], waits: [], haggle: {}, draft: null, talk: lines.map((body) => ({ who: 'buyer', body, shown: [] })),
   } as unknown as import('../lib/agent/rules').View;
 }

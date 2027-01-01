@@ -7,7 +7,7 @@ import { askReady } from './ready';
 import { sayToBuyer } from './send';
 
 type Moved = { chat_id: string | null; number: number; area: string; total: number; test: boolean; place: string };
-const BACK = `returning o.chat_id, o.number, o.area, o.goods_total + o.delivery as total, o.test, (select place from shops where id = o.shop_id) as place`;
+const BACK = `returning o.chat_id, o.number, o.area, o.goods_total + o.delivery as total, o.test, coalesce(case when o.area = 'Pickup' then nullif(o.address, '') end, (select place from shops where id = o.shop_id)) as place`;
 
 type News = 'packed' | 'on_the_way' | 'delivered' | 'refunded' | 'kept' | 'cancelled';
 /** What a buyer hears when their order moves, in English and in Pidgin. Only the moves they are waiting for. */

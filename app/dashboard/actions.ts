@@ -12,7 +12,7 @@ import { bachsTakes } from '@/lib/bachs';
 import { run } from '@/lib/db';
 import { TEST_MODE } from '@/lib/env';
 import { readItem, saveItem } from '@/lib/items';
-import { NOT_YET } from '@/lib/delivery';
+import { NOT_YET, STATES } from '@/lib/delivery';
 import { naira, readMoney } from '@/lib/money';
 import { myShop, SHOP_COOKIE, shopsOf } from '@/lib/my-shop';
 import { keepOrder, refundOrder, sendOn } from '@/lib/order-moves';
@@ -24,6 +24,7 @@ import { askReady } from '@/lib/ready';
 import { CAN_SEND, deliver } from '@/lib/send';
 import { areasOf, itemsOf, messagesOf, moveOrder, recordPaidSale, releaseUnpaid } from '@/lib/shop-data';
 import { COLOURS } from '@/lib/shops';
+import { riderLink } from '@/lib/riders';
 import { botName } from '@/lib/telegram-api';
 
 const UUID = /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/;
@@ -108,7 +109,7 @@ export async function addArea(_: Answer, d: FormData): Promise<Answer> {
   const low = text(d, 'lowest') ? readMoney(text(d, 'lowest')) : undefined;
   if (low === null) return { error: 'Write the lowest the rider takes in naira, such as 2,000.' };
   if (low !== undefined && low > charge) return { error: 'The lowest cannot be more than the charge.' };
-  const [made] = await run<{ id: string }>('insert into delivery_areas (shop_id, area, courier, charge, lowest, takes) values ($1, $2, $3, $4, $5, $6) returning id', [shop.id, area, text(d, 'courier', 60), charge, low ?? null, text(d, 'takes', 80)]);
+  const [made] = await run<{ id: string }>('insert into delivery_areas (shop_id, area, rider_id, charge, lowest, takes) values ($1, $2, (select id from riders where id = $3 and shop_id = $1), $4, $5, $6) returning id', [shop.id, area, text(d, 'rider') ? id(d, 'rider') : null, charge, low ?? null, text(d, 'takes', 80)]);
   after(() => tellNewArea(shop.id, made.id));
   fresh();
   return { done: `${area} added.` };
@@ -121,6 +122,48 @@ export async function removeArea(d: FormData) {
 export async function saveElsewhere(_: Answer, d: FormData): Promise<Answer> {
   const shop = await myShop();
   await run('update shops set elsewhere = $2 where id = $1', [shop.id, text(d, 'elsewhere', 300) || NOT_YET]);
+  fresh();
+  return { done: 'Saved.' };
+}
+
+export async function addRider(_: Answer, d: FormData): Promise<Answer> {
+  const shop = await myShop();
+  const name = text(d, 'name', 60);
+  if (!name) return { error: 'What is the rider called?' };
+  await run('insert into riders (shop_id, name, phone) values ($1, $2, $3)', [shop.id, name, text(d, 'phone', 20)]);
+  fresh();
+  return { done: `${name} is your rider now. Send them their link, so Ahia can write to them.` };
+}
+export async function removeRider(d: FormData) {
+  const shop = await myShop();
+  await run('delete from riders where id = $2 and shop_id = $1', [shop.id, id(d)]);
+  fresh();
+}
+export async function linkRider(_: Answer, d: FormData): Promise<Answer> {
+  const shop = await myShop();
+  const bot = await botName();
+  if (!bot) return { error: 'Telegram is not switched on yet.' };
+  const link = await riderLink(shop.id, id(d));
+  return link ? { done: `Send them this. It works once, for a day: https://t.me/${bot}?start=${link}` } : { error: 'That rider is gone.' };
+}
+export async function addPickup(_: Answer, d: FormData): Promise<Answer> {
+  const shop = await myShop();
+  const name = text(d, 'name', 60);
+  if (!name) return { error: 'What do people call the place?' };
+  await run('insert into pickup_places (shop_id, name, address) values ($1, $2, $3)', [shop.id, name, text(d, 'address', 200)]);
+  fresh();
+  return { done: `Buyers can pick up at ${name} now.` };
+}
+export async function removePickup(d: FormData) {
+  const shop = await myShop();
+  await run('delete from pickup_places where id = $2 and shop_id = $1', [shop.id, id(d)]);
+  fresh();
+}
+export async function saveState(_: Answer, d: FormData): Promise<Answer> {
+  const shop = await myShop();
+  const state = text(d, 'state');
+  if (state && !STATES.includes(state)) return { error: 'Pick one of the states.' };
+  await run('update shops set state = $2 where id = $1', [shop.id, state]);
   fresh();
   return { done: 'Saved.' };
 }
@@ -330,7 +373,7 @@ export async function pretendSale(_: Answer): Promise<Answer> {
       ['buyer', `Hi, is the ${i.name.toLowerCase()} still available${size === 'one' ? '' : ` in ${size}`}?`],
       ['agent', `Yes, we have it. ${naira(i.price)}. Where should we bring it?`],
       ['buyer', bargained ? `${place}. Can you do something for me?` : place],
-      ['agent', `${naira(total)} for everything${area ? ', delivery inside' : ', and you can pick it up at the shop'}.`],
+      ['agent', `${naira(total)} for everything${area ? ', delivery included' : ', and you can pick it up at the shop'}.`],
       ['event', `Payment of ${naira(total)} confirmed`],
       ['agent', 'We have your payment, thank you! We are getting it ready now.'],
     ],

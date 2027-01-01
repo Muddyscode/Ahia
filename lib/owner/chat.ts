@@ -146,7 +146,7 @@ async function apply(q: Run, v: OwnerView, c: Change): Promise<{ line: string; l
       return { line: `I will tell buyers${where}: “${c.text!.trim()}”` };
     case 'area': {
       const lowest = priceOf(c.lowest) ?? null;
-      const down = (low: number | null, charge: number) => (low !== null && low < charge ? ` If they bargain, I will not go below ${naira(low)}.` : '');
+      const down = (low: number | null, charge: number) => (low !== null && low < charge ? ` With a chance, it is ${naira(low)}.` : '');
       if (!area) {
         const [made] = await q<{ id: string }>('insert into delivery_areas (shop_id, area, charge, lowest, takes) values ($1, $2, $3, $4, $5) returning id', [shop.id, c.name!.trim().slice(0, 60), c.number, lowest, (c.takes ?? '').slice(0, 80)]);
         return { line: `Delivery to ${c.name!.trim()}${where} is ${naira(c.number!)}${c.takes ? `, ${c.takes}` : ''}.${down(lowest, c.number!)}`, later: () => tellNewArea(shop.id, made.id) };

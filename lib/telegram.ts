@@ -6,6 +6,7 @@ import { TEST_MODE } from './env';
 import { settlePlan } from './chances';
 import { confirmPayment } from './payments';
 import { connectTelegram, ownerOf, readOwner } from './owner/chat';
+import { connectRider, isRider } from './riders';
 import { telegram } from './telegram-api';
 
 type Person = { id: number; first_name?: string; last_name?: string };
@@ -55,6 +56,11 @@ export async function receive(u: Update): Promise<Later> {
     const owner = await connectTelegram(owners[1], person);
     return owner ? null : say(person, 'That link is too old, or it was used already. Get a new one on your dashboard.');
   }
+  const rider = /^\/start rider_([0-9a-f]{32})\s*$/.exec(m.text ?? '');
+  if (rider) {
+    const r = await connectRider(rider[1], person);
+    return say(person, r ? `Hello ${r.name}. You are connected as a rider for ${r.shop}. I will write here when there is something to deliver.` : 'That link is too old, or it was used already. Ask the shop for a new one.');
+  }
   const start = /^\/start(?:\s+([A-Za-z0-9_-]+))?\s*$/.exec(m.text ?? '');
   if (start) {
     // The link on a shop page: the shop's name, and the item they tapped if any.
@@ -78,6 +84,7 @@ export async function receive(u: Update): Promise<Later> {
   const [now] = await run<{ shop_id: string }>('select shop_id from telegram_people where person = $1', [person]);
   const owner = now ? null : await ownerOf(person);
   if (owner) return readOwner(owner, m.text ?? '', `${person}:${m.message_id}`);
+  if (!now && (await isRider(person))) return say(person, 'I write here when there is something to deliver. For anything else, please call the shop.');
   if (!now) return say(person, 'Hello! Open the link of the shop you want, and we will take it from there.');
   const chat = await chatWith(now.shop_id, person, m.from);
   const text = m.text ?? ['[The buyer sent something that is not text, such as a picture or a voice note. You cannot see it.]', m.caption].filter(Boolean).join(' ');

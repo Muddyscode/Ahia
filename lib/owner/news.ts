@@ -4,6 +4,7 @@ import { all, run } from '@/lib/db';
 import { naira } from '@/lib/money';
 import { askLeavers } from '@/lib/leavers';
 import { followReady } from '@/lib/ready';
+import { tellRiders } from '@/lib/riders';
 import { savedLines, savedOf } from '@/lib/saved';
 import { lastWeek, missedToday, soldToday } from '@/lib/shop-data';
 import { deliverToOwner, lookAtShops, sayToOwner } from './chat';
@@ -96,6 +97,7 @@ export async function tellOwners() {
     await tryStuck();
     await followReady();
     await askLeavers();
+    await tellRiders();
     for (const { owner_id } of await run<{ owner_id: string }>('select owner_id from owner_chats')) await alerts(owner_id);
   } finally {
     shared.ahiaTelling = false;

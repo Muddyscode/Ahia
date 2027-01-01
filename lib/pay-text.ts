@@ -9,7 +9,7 @@ export type ToPay = { total: number; goods: number; delivery: number; area: stri
 /** The whole order, once, written from the records and never by the model. A wrong size or address shows here, before any money moves. */
 export function payText(o: ToPay, bank: Bank | null) {
   const goods = o.lines.map((l) => `${l.quantity > 1 ? `${l.quantity} x ` : ''}${l.name}${l.size === 'one' ? '' : `, size ${l.size}`}`).join('\n');
-  const where = o.area === 'Pickup' ? 'You pick it up.' : `To ${[o.address || o.area, o.phone].filter(Boolean).join(', ')}.`;
+  const where = o.area === 'Pickup' ? `You pick it up${o.address ? ` at ${o.address}` : ''}.` : `To ${[o.address || o.area, o.phone].filter(Boolean).join(', ')}.`;
   // The buyer agreed to delivery by itself, so they see what it costs by itself, and then one total.
   const parts = o.delivery > 0 ? `\n\nGoods ${naira(o.goods)}\nDelivery ${naira(o.delivery)}` : '';
   const due = bank?.amount ?? o.total;

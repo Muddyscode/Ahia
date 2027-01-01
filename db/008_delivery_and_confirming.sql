@@ -1,22 +1,43 @@
 -- 007 is taken by the saved cards, which are on a branch of their own.
 
-/* ---------- what delivery costs ---------- */
--- The least the rider takes. Buyers never see it. Empty means the charge is fixed.
-alter table delivery_areas add column lowest int, add constraint lowest_fits check (lowest >= 0 and lowest <= charge);
--- A place with no charge yet goes to the owner as a question, unless they switch that off.
+/* ---------- who delivers, and what it costs ---------- */
+-- Delivery stays inside one state. Empty means that the seller has not said which.
+alter table shops add column state text not null default '';
+-- The seller's own riders. Ahia writes to them on Telegram once they have opened their link.
+create table riders (
+  id uuid primary key default gen_random_uuid(),
+  shop_id uuid not null references shops on delete cascade,
+  name text not null,
+  phone text not null default '',
+  telegram text,
+  link_hash text unique,
+  link_until timestamptz,
+  created_at timestamptz not null default now()
+);
+create index on riders (shop_id);
+create index on riders (telegram);
+insert into riders (shop_id, name) select distinct shop_id, courier from delivery_areas where courier <> '';
+-- An area is a zone: one price, and the lowest that the rider takes there. Empty means the price is fixed.
+alter table delivery_areas
+  add column lowest int,
+  add column rider_id uuid references riders on delete set null,
+  add constraint lowest_fits check (lowest >= 0 and lowest <= charge);
+update delivery_areas a set rider_id = r.id from riders r where r.shop_id = a.shop_id and r.name = a.courier;
+-- A place with no price yet goes to the owner as a question, unless they switch that off.
 alter table shops add column ask_new_areas boolean not null default true;
 alter table lessons add column place text;
--- Every lower delivery charge a buyer was given. Each one is a chance, except the ones we offer ourselves.
-create table delivery_offers (
+
+/* ---------- where buyers pick up ---------- */
+create table pickup_places (
   id uuid primary key default gen_random_uuid(),
-  chat_id uuid not null references chats on delete cascade,
-  area text not null,
-  price int not null check (price >= 0),
-  free boolean not null default false,
-  plan_id uuid,
-  at timestamptz not null default now()
+  shop_id uuid not null references shops on delete cascade,
+  name text not null,
+  address text not null default '',
+  created_at timestamptz not null default now()
 );
-create index on delivery_offers (chat_id, at);
+create index on pickup_places (shop_id);
+
+/* ---------- the chances to get delivery at the lowest price ---------- */
 -- More chances, for a person and not for a shop. Kept from the moment they are offered, so we can count who stops there.
 create table chance_plans (
   id uuid primary key default gen_random_uuid(),
@@ -36,7 +57,20 @@ create table chance_plans (
   checked_at timestamptz not null default now()
 );
 create index on chance_plans (app, app_user, offered_at);
-alter table delivery_offers add foreign key (plan_id) references chance_plans on delete set null;
+alter table orders
+  -- This delivery went at the rider's lowest price, and used one chance. plan_id is set when a paid one was used.
+  add column chance boolean not null default false,
+  add column plan_id uuid references chance_plans on delete set null,
+  -- What delivery cost without a chance.
+  add column delivery_full int not null default 0;
+
+/* ---------- what the rider has been told ---------- */
+alter table orders
+  add column rider_id uuid references riders on delete set null,
+  add column rider_told_at timestamptz,
+  add column rider_go_at timestamptz,
+  add column rider_off_at timestamptz;
+create index on orders (rider_id) where rider_id is not null and rider_off_at is null;
 
 /* ---------- can the buyer receive it now? ---------- */
 alter table orders

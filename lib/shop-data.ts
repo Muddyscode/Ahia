@@ -10,7 +10,7 @@ export type ShopRow = {
   id: string; owner_id: string; slug: string; name: string; line: string; place: string; sells: string[];
   colour: Colour; voice: 'friendly' | 'direct' | 'polished'; chat_app: AppKey; chat_handle: string;
   bank_name: string; bank_number: string; bank_holder: string; hold_money: boolean; ahia_pays_courier: boolean;
-  refund_wrong_item: 'refund' | 'exchange'; elsewhere: string; setup_step: number; pickup: boolean; ask_new_areas: boolean;
+  refund_wrong_item: 'refund' | 'exchange'; elsewhere: string; state: string; setup_step: number; pickup: boolean; ask_new_areas: boolean;
   opened_at: Date | null; paused_at: Date | null; stopped_at: Date | null; checked_at: Date | null; ahia_holds_money: boolean; created_at: Date;
 };
 export type Size = { size: string; left: number };
@@ -18,11 +18,12 @@ export type ItemRow = { id: string; name: string; about: string; price: number; 
 export type OrderRow = {
   id: string; number: number; buyer: string; phone: string; area: string; address: string; courier: string; gift: boolean;
   goods_total: number; delivery: number; ahia_fee: number; payment_charge: number; status: OrderStatus; refund_reason: string; note: string;
-  chat_id: string | null; test: boolean; paid_at: Date | null; ready_asked_at: Date | null; ready_again_at: Date | null; ready_times: number; ready_at: Date | null; ready_note: string; held_at: Date | null; app: AppKey | null; by_bachs: boolean; method: string | null; twice: boolean; twice_paid: number | null;
+  chat_id: string | null; test: boolean; paid_at: Date | null; ready_asked_at: Date | null; ready_again_at: Date | null; ready_times: number; ready_at: Date | null; ready_note: string; held_at: Date | null; chance: boolean; delivery_full: number; rider_told_at: Date | null; rider_go_at: Date | null; app: AppKey | null; by_bachs: boolean; method: string | null; twice: boolean; twice_paid: number | null;
   lines: { name: string; size: string; quantity: number; price: number; item_id: string; photo: string | null }[];
 };
-/** `lowest` is the least the rider takes, or null when the charge is fixed. */
-export type Area = { id: string; area: string; courier: string; charge: number; lowest: number | null; takes: string };
+/** A zone. `lowest` is the least the rider takes, and what a chance brings the price down to. Null when the charge is fixed. */
+export type Area = { id: string; area: string; courier: string; rider_id?: string | null; charge: number; lowest: number | null; takes: string };
+export type Pickup = { id: string; name: string; address: string };
 /** `place` is set when the question is what delivery to somewhere new costs. */
 export type Lesson = { id: string; question: string; answer: string | null; times_asked: number; place: string | null };
 
@@ -64,7 +65,12 @@ export const ordersOf = (shopId: string, orderId?: string) =>
      where o.shop_id = $1 and ($2::uuid is null or o.id = $2) and o.status <> 'cancelled' order by o.created_at desc limit 200`,
     [shopId, orderId ?? null],
   );
-export const areasOf = (shopId: string) => run<Area>('select id, area, courier, charge, lowest, takes from delivery_areas where shop_id = $1 order by created_at', [shopId]);
+export const areasOf = (shopId: string) => run<Area>(
+  // A shop with one rider needs to name them nowhere else.
+  `select a.id, a.area, coalesce(r.name, a.courier) as courier, r.id as rider_id, a.charge, a.lowest, a.takes from delivery_areas a
+   left join riders r on r.id = coalesce(a.rider_id, (select min(x.id::text)::uuid from riders x where x.shop_id = a.shop_id having count(*) = 1))
+   where a.shop_id = $1 order by a.created_at`, [shopId]);
+export const pickupsIn = (shopId: string) => run<Pickup>('select id, name, address from pickup_places where shop_id = $1 order by created_at', [shopId]);
 export const lessonsOf = (shopId: string) =>
   run<Lesson>('select id, question, answer, times_asked, place from lessons where shop_id = $1 order by answer is not null, times_asked desc, created_at desc', [shopId]);
 

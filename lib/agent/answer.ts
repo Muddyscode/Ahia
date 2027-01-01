@@ -1,6 +1,6 @@
 import 'server-only';
 import type { AppKey } from '@/components/icons';
-import { deliveryFor, offerPlan, sendPlan } from '@/lib/chances';
+import { chancesFor, offerPlan, sendPlan } from '@/lib/chances';
 import { all, run } from '@/lib/db';
 import { TEST_MODE } from '@/lib/env';
 import { CHANCES } from '@/lib/delivery';
@@ -9,11 +9,11 @@ import { naira } from '@/lib/money';
 import { changeSize, openOrder, SoldOut } from '@/lib/payments';
 import { answerReady } from '@/lib/ready';
 import { deliver, sayToBuyer } from '@/lib/send';
-import { areasOf, itemsOf, releaseUnpaid, type ShopRow } from '@/lib/shop-data';
+import { areasOf, itemsOf, pickupsIn, releaseUnpaid, type ShopRow } from '@/lib/shop-data';
 import { askGemini } from './gemini';
-import { isFree } from './moments';
+import { deliveryOf } from './moments';
 import { buyerPrompt } from './prompt';
-import { addressOf, byCode, changedOrder, corrected, findArea, haggleAfter, picturesIn, REFUNDABLE, saysTheyPaid, think, type Answered, type Ask, type Draft, type Haggle, type View } from './rules';
+import { addressOf, byCode, changedOrder, corrected, haggleAfter, picturesIn, pickupsOf, REFUNDABLE, saysTheyPaid, think, type Answered, type Ask, type Draft, type Haggle, type View } from './rules';
 
 type ChatRow = { id: string; shop_id: string; app: AppKey | 'try'; app_user: string; buyer: string; haggle: Record<string, Haggle>; draft: Draft | null; answered_id: string; taken_over: boolean };
 type Message = { id: string; who: 'buyer' | 'agent' | 'owner' | 'event'; body: string; shown: string[]; order_id: string | null };
@@ -23,7 +23,7 @@ const MOST_A_DAY = 80;
 const CLOSED = 'We are closed for now. Please come back soon.';
 
 async function look(chat: ChatRow): Promise<{ view: View; last: Message | undefined; planId: string | null }> {
-  const [[shop], items, areas, lessons, asked, orders, held, waits, talk, leaver] = await Promise.all([
+  const [[shop], items, areas, lessons, asked, orders, held, waits, talk, leaver, pickups, mine] = await Promise.all([
     run<ShopRow>('select * from shops where id = $1', [chat.shop_id]),
     itemsOf(chat.shop_id),
     areasOf(chat.shop_id),
@@ -38,8 +38,9 @@ async function look(chat: ChatRow): Promise<{ view: View; last: Message | undefi
     run<{ what: string }>('select what from waits where chat_id = $1', [chat.id]),
     run<Message>('select * from (select id::text, who, body, shown, order_id from messages where chat_id = $1 order by messages.id desc limit 40) m order by m.id::bigint', [chat.id]),
     isLeaver(chat.id),
+    pickupsIn(chat.shop_id),
+    chancesFor(chat.id, chat.shop_id, chat),
   ]);
-  const delivery = await deliveryFor(chat.id, chat, areas);
   // What this buyer already has aside is still theirs to buy.
   for (const h of held) {
     const size = items.find((i) => i.id === h.item_id)?.sizes.find((s) => s.size === h.size);
@@ -48,11 +49,11 @@ async function look(chat: ChatRow): Promise<{ view: View; last: Message | undefi
   const names = new Map(items.map((i) => [i.id, i.name]));
   return {
     view: {
-      shop, items, areas: delivery.areas, chances: delivery.chances, leaver, lessons, asked: asked.map((a) => a.question), orders, waits: waits.map((w) => w.what), haggle: chat.haggle, draft: chat.draft,
+      shop, items, areas, pickups, chances: mine.chances, leaver, lessons, asked: asked.map((a) => a.question), orders, waits: waits.map((w) => w.what), haggle: chat.haggle, draft: chat.draft,
       talk: talk.map((m) => ({ who: m.who, body: m.body, shown: m.shown.map((id) => names.get(id) ?? 'an item we no longer sell') })),
     },
     last: talk.at(-1),
-    planId: delivery.planId,
+    planId: mine.planId,
   };
 }
 
@@ -66,10 +67,14 @@ function save(chat: ChatRow, v: View, out: Answered, seen: string, planId: strin
     if (out.send_payment && o) {
       await releaseUnpaid(q, chat.id);
       const area = v.areas.find((a) => a.area === o.area);
+      const delivery = deliveryOf(v, o);
+      const chance = Boolean(area && delivery < area.charge);
       orderId = await openOrder(q, {
         shopId: v.shop.id, chatId: chat.id, buyer: String(o.buyer_name || chat.buyer || 'Buyer').slice(0, 60), phone: String(o.phone).slice(0, 20),
-        area: area?.area ?? 'Pickup', address: area ? addressOf(o) : '',
-        courier: area?.courier ?? '', delivery: area ? o.delivery ?? area.charge : 0, gift: Boolean(o.gift), note: [o.when, o.note].filter(Boolean).join('. ').slice(0, 300),
+        area: area?.area ?? 'Pickup', address: area ? addressOf(o) : pickupsOf(v).find((p) => p.area === o.area)?.where ?? '',
+        courier: area?.courier ?? '', delivery, deliveryFull: area?.charge ?? 0, riderId: area?.rider_id, chance,
+        // Paid chances are touched only when the month's own are gone.
+        planId: chance && (v.chances?.used ?? 0) >= CHANCES ? planId : null, gift: Boolean(o.gift), note: [o.when, o.note].filter(Boolean).join('. ').slice(0, 300),
         lines: o.items!.map((l) => ({ itemId: byCode(v, l.id)!.id, size: l.option || 'one', quantity: l.qty, price: l.unit_price })),
         test: TEST_MODE || chat.app === 'try',
       });
@@ -85,12 +90,6 @@ function save(chat: ChatRow, v: View, out: Answered, seen: string, planId: strin
     if (out.refund) await q(`update orders set status = 'refund_asked', refund_reason = $3 where chat_id = $1 and number = $2 and status = any($4)`, [chat.id, Number(out.refund.order), String(out.refund.reason).trim().slice(0, 300), REFUNDABLE]);
     // Someone who says that they paid for an open order. If no money comes, the goods did not go out on their word.
     if (saysTheyPaid(v)) await q(`update orders set claimed_at = coalesce(claimed_at, now()) where chat_id = $1 and status = 'waiting'`, [chat.id]);
-    if (typeof out.delivery_price === 'number') {
-      const free = isFree(v, out);
-      const place = findArea(v, o?.area || v.draft?.area)!.area;
-      // Paid chances are touched only when the month's own are gone.
-      await q('insert into delivery_offers (chat_id, area, price, free, plan_id) values ($1, $2, $3, $4, $5)', [chat.id, place, out.delivery_price, free, !free && (v.chances?.used ?? 0) >= CHANCES ? planId : null]);
-    }
     if (out.receive) await answerReady(q, chat.id, out.receive.order, out.receive.now, out.receive.when ?? '');
     if (out.why_left) await keepReason(q, chat.id, out.why_left.reason, out.why_left.said ?? '');
     if (out.more_chances === 'ask') await offerPlan(q, chat.id, chat);
@@ -109,7 +108,7 @@ function save(chat: ChatRow, v: View, out: Answered, seen: string, planId: strin
     const [m] = await q<{ id: string }>(`insert into messages (chat_id, who, body, shown, order_id) values ($1, 'agent', $2, $3, $4) returning id::text`,
       [chat.id, out.reply.trim(), picturesIn(v, out).map((i) => i.id), orderId]);
     await q('update chats set haggle = $2, draft = coalesce($3, draft), buyer = $4, answered_id = $5, stuck = false, tries = 0, changed_at = now() where id = $1',
-      [chat.id, JSON.stringify(haggleAfter(v, out)), o ? JSON.stringify({ ...o, delivery: undefined }) : null, String(o?.buyer_name || chat.buyer).slice(0, 60), seen]);
+      [chat.id, JSON.stringify(haggleAfter(v, out)), o ? JSON.stringify(o) : null, String(o?.buyer_name || chat.buyer).slice(0, 60), seen]);
     return m.id;
   });
 }

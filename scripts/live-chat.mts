@@ -79,8 +79,8 @@ const CHATS: Record<string, [shop: string, lines: string[]]> = {
   angry: ['food', ['I ordered since morning and nobody has replied me', 'this is nonsense, you people are thieves', 'give me your manager number', 'ok sorry. do you have egusi', 'one, to yaba. 3 Herbert Macaulay 08099998888', 'PAY', 'cancel it, I dont want again']],
   haggle: ['fashion', ['how much is the ankara dress', 'ah too much. 10k', '12k last', 'ok 15k', 'size 12, i will pick it up myself. 08030001111, Ngozi']],
   // Delivery with a price of its own, 1 January 2027
-  delivery: ['fashion', ['do you have the white sneakers in 43', 'yes i want it', 'yes deliver it. Lekki', 'ah delivery is too much', 'do 2,200 for the delivery', 'ok. 5 Admiralty Way, 08030001111', 'PAY', 'PACKED', 'not now o, tomorrow morning', 'i am home now']],
-  rider: ['fashion', ['una get linen L', 'oya', 'carry am come Ikoyi', 'rider money too cost', 'abeg reduce am small', '24 Bourdillon road, 08030001111', 'PAY', 'PACKED', 'yes send am']],
+  delivery: ['fashion', ['do you have the white sneakers in 43', 'yes i want it', 'yes deliver it. Lekki', 'ah delivery is too much', 'ok use it. 5 Admiralty Way, 08030001111', 'can I pay the rider when he comes', 'PAY', 'PACKED', 'not now o, tomorrow morning', 'i am home now']],
+  rider: ['fashion', ['una get linen L', 'oya', 'carry am come Ikoyi', 'rider money too cost', 'abeg do 2,500', 'oya use the chance. 24 Bourdillon road, 08030001111', 'PAY', 'PACKED', 'yes send am']],
   faraway: ['gadgets', ['earbuds dey?', 'i want one, deliver it to me', 'I am in Cotonou', 'can you not send it there']],
 };
 

@@ -62,12 +62,12 @@ export default async function OrderPage({ params }: { params: Promise<{ id: stri
             <p className="row"><Icon name="shield" /><b>{order.status === 'waiting' ? 'Not paid yet. We keep the goods aside for 30 minutes' : order.by_bachs ? `Confirmed by Bachs${how ? `, ${how}` : ''}` : 'Paid'}</b></p>
             {order.twice && <p className="card deep"><b>Paid twice.</b> Bachs cannot send the second {naira(order.twice_paid ?? orderTotal(order))} back by itself. Please return it to {order.buyer}.</p>}
             <div className="pair"><span>Goods</span><span>{naira(order.goods_total)}</span></div>
-            <div className="pair"><span>Delivery</span><span>{naira(order.delivery)}</span></div>
+            <div className="pair"><span>Delivery{order.chance ? `, lowest price (normally ${naira(order.delivery_full)})` : ''}</span><span>{naira(order.delivery)}</span></div>
           </section>
           <section className="card">
             <h2>Buyer</h2>
             <div className="row"><span className="face-tile">{order.buyer.slice(0, 2).toUpperCase()}</span><span className="grow"><b>{order.buyer}</b><span className="muted">{[order.address || order.area, order.phone].filter(Boolean).join(', ')}</span></span>{order.app && <AppIcon app={order.app} />}</div>
-            {order.courier && <div className="row"><Icon name="bike" /><span className="grow"><b>{order.courier}</b><span className="muted">{shop.ahia_pays_courier ? 'Ahia pays them from this order' : 'You pay them yourself'}</span></span><b>{naira(order.delivery)}</b></div>}
+            {order.courier && <div className="row"><Icon name="bike" /><span className="grow"><b>{order.courier}</b><span className="muted">{order.rider_go_at ? 'Told to go. ' : order.rider_told_at ? 'Told to wait for the buyer. ' : ''}{shop.ahia_pays_courier ? 'Ahia pays them from this order' : 'You pay them yourself'}</span></span><b>{naira(order.delivery)}</b></div>}
           </section>
           {['paid', 'packed', 'on_the_way', 'delivered'].includes(order.status) && (
             <section className="card">

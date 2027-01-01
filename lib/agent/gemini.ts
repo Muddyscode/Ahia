@@ -19,11 +19,11 @@ const ANSWER = shape({
   order: {
     ...shape({
       items: listOf(shape({ id: text, option: text, qty: { type: 'integer' }, unit_price: { type: 'integer' } })),
-      buyer_name: text, area: text, address: text, phone: text, receiver: text, gift: flag, note: text, when: text,
+      buyer_name: text, area: text, address: text, phone: text, receiver: text, gift: flag, note: text, when: text, use_chance: { type: ['boolean', 'null'] },
     }), type: ['object', 'null'],
   },
   send_payment: flag, ask_owner: { type: ['string', 'null'] }, refund: { ...shape({ order: { type: 'integer' }, reason: text }), type: ['object', 'null'] },
-  delivery_price: { type: ['integer', 'null'] }, price_for: { type: ['string', 'null'] },
+  price_for: { type: ['string', 'null'] },
   receive: { ...shape({ order: { type: 'integer' }, now: flag, when: text }), type: ['object', 'null'] },
   why_left: { ...shape({ reason: { type: 'string', enum: ['price', 'delivery', 'trust', 'other'] } }), type: ['object', 'null'] },
   more_chances: { type: ['string', 'null'], enum: ['ask', 'yes', null] },
