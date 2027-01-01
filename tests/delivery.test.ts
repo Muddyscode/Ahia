@@ -35,6 +35,7 @@ const TEN = () => { const d = new Date(); d.setUTCHours(9, 0, 0, 0); return d; }
 const NIGHT = () => { const d = new Date(); d.setUTCHours(1, 0, 0, 0); return d; };
 
 let n = 0;
+// Test files can share one database, and a person is with one shop at a time. So the buyers here are nobody else's.
 let update = 0;
 /** A shop whose rider asks ₦3,000 to Lekki and takes ₦2,000, and a buyer on Telegram. */
 async function shop() {
@@ -118,7 +119,7 @@ async function buys(s: Shop, b: Buyer, use_chance: boolean, area = 'Lekki', offe
 test('a buyer sees both prices, and the lower one costs a chance only when they pay', async () => {
   const s = await shop();
   const { run, confirmPayment } = await load();
-  const b = await s.buyer(1);
+  const b = await s.buyer(88001);
   const first = await b.say('the sneakers in 43, deliver to Lekki', { reply: TWO_PRICES, order: s.order('Lekki', { address: '' }) });
   assert.match(first[0], /- Lekki: delivery ₦3,000, or ₦2,000 if they use one of the 3 chances they have left/);
   assert.match(first[0], /- Yaba: delivery ₦1,500, fixed, no discount/);
@@ -138,14 +139,14 @@ test('a buyer sees both prices, and the lower one costs a chance only when they 
 test('nobody spends a chance they were not asked about, and no other delivery price exists', async () => {
   const s = await shop();
   const { run } = await load();
-  const b = await s.buyer(2);
+  const b = await s.buyer(88002);
   const silent = await b.say('43 to Lekki, 5 Admiralty Way 08030001111', { reply: 'All set.', order: s.order('Lekki', { use_chance: false }), send_payment: true }, { reply: TWO_PRICES, order: s.order() });
   assert.match(silent[1], /ask first whether they want to use one of their chances, which makes delivery ₦2,000 instead of ₦3,000/);
   const between = await b.say('do 2,500', { reply: 'Delivery can be ₦2,500.' }, { reply: 'Delivery is ₦2,000 with a chance.' });
   assert.match(between[1], /delivery to Lekki is ₦3,000, or ₦2,000 with one of their chances, not ₦2,500/);
   await b.say('no, keep it for next time', { reply: 'All set.', order: s.order('Lekki', { use_chance: false }), send_payment: true });
   assert.deepEqual((await run<{ delivery: number; chance: boolean }>('select delivery, chance from orders where chat_id = $1', [b.id])), [{ delivery: 3000, chance: false }]);
-  const fresh = await s.buyer(3);
+  const fresh = await s.buyer(88003);
   await fresh.say('43 to Lekki', { reply: 'Delivery to Lekki is ₦3,000.', order: s.order() });
   await fresh.say('the delivery is too much', { reply: 'With a chance, delivery is ₦2,000. All set.', order: s.order(), send_payment: true });
   assert.deepEqual((await run<{ delivery: number }>('select delivery from orders where chat_id = $1', [fresh.id])), [{ delivery: 2000 }], 'asking for less is a yes to a chance');
@@ -162,7 +163,7 @@ test('bargaining over the goods never uses a delivery chance', async () => {
 test('after three chances the normal price stands, and more are offered only where they help', async () => {
   const s = await shop();
   const { run } = await load();
-  const b = await s.buyer(4);
+  const b = await s.buyer(88004);
   for (let i = 0; i < 3; i++) assert.equal((await buys(s, b, true)).delivery, 2000);
   const p = await b.say('another 43 to Lekki', { reply: 'Delivery to Lekki is ₦2,000.', order: s.order() }, { reply: 'Delivery to Lekki is ₦3,000.', order: s.order() });
   assert.match(p[0], /- Lekki: delivery ₦3,000\. They have used their 3 chances this month/);
@@ -179,7 +180,7 @@ test('after three chances the normal price stands, and more are offered only whe
 test('a subscriber has ten chances a month in all, paid for once and good in every shop', async () => {
   const s = await shop();
   const { run, settlePlan, planCounts } = await load();
-  const b = await s.buyer(5);
+  const b = await s.buyer(88005);
   for (let i = 0; i < 3; i++) await buys(s, b, true);
   await b.say('43 to Ajah', { reply: 'Delivery to Ajah is ₦4,000.', order: s.order('Ajah') });
   await b.say('reduce the delivery', { reply: 'Hmm.' });
@@ -188,14 +189,14 @@ test('a subscriber has ten chances a month in all, paid for once and good in eve
   assert.equal(button.text, 'Pay ₦1,500');
   await (await s.tap(999, button.callback_data!))!();
   assert.doesNotMatch(b.last().text, /payment is in/, 'only the buyer can pay');
-  await (await s.tap(5, button.callback_data!))!();
+  await (await s.tap(88005, button.callback_data!))!();
   assert.match(b.last().text, /^Your payment is in, thank you\. You have 7 more delivery chances until \d+ \w+\./);
   assert.equal(await settlePlan(button.callback_data!.slice(5)), false, 'the same payment twice counts once');
 
   const o = await buys(s, b, true, 'Ajah', 'Delivery to Ajah is ₦4,000, or ₦3,000 with a chance. Use one?');
   assert.deepEqual([o.delivery, o.plan_id], [3000, button.callback_data!.slice(5)]);
   const other = await shop();
-  const same = await other.buyer(5);
+  const same = await other.buyer(88005);
   assert.match((await same.say('hello', {}))[0], /one of the 6 chances/, 'four used of ten, whatever the shop');
   assert.equal((await buys(other, same, true)).plan_id, null, 'the free ones go first');
   for (let i = 0; i < 5; i++) await buys(other, same, true);
@@ -203,7 +204,7 @@ test('a subscriber has ten chances a month in all, paid for once and good in eve
   await same.say('43 to Ajah', { reply: 'Delivery to Ajah is ₦4,000.', order: other.order('Ajah') });
   await same.say('reduce the delivery', { reply: 'Delivery stays at ₦4,000.' });
   assert.equal(same.last().text, 'Delivery stays at ₦4,000.', 'a second subscription is not sold in the same month');
-  await run(`update chance_plans set ends_at = now() - interval '1 minute' where app_user = '5'`);
+  await run(`update chance_plans set ends_at = now() - interval '1 minute' where app_user = '88005'`);
   assert.match((await b.say('hello', {}))[0], /- Ajah: delivery ₦4,000\. They have used their 3 chances/);
   const counts = await planCounts();
   assert.ok(counts.offered >= 1 && counts.paid >= 1 && counts.yes >= counts.paid, JSON.stringify(counts));
@@ -215,7 +216,7 @@ test('the rider hears about a paid order at once, and gets the address only when
   const { run, riderLink, tellRiders, sendOn, refundOrder } = await load();
   const at = 7777;
   const heard = () => sent.filter((m) => m.chat_id === String(at)).map((m) => m.text);
-  const b = await s.buyer(31);
+  const b = await s.buyer(88031);
   const o = await packed(s, b);
   await tellRiders();
   assert.equal(heard().length, 0, 'not connected yet');
@@ -238,12 +239,12 @@ test('the rider hears about a paid order at once, and gets the address only when
   await tellRiders();
   assert.deepEqual(heard().slice(3), [`Order ${o.number} from Ziva can go now.\nTo 5 Admiralty Way, Bisi, 08030001111.`]);
 
-  const off = await packed(s, await s.buyer(32));
+  const off = await packed(s, await s.buyer(88032));
   await tellRiders();
   await refundOrder(s.id, off.id, 'They changed their mind');
   await tellRiders();
   assert.equal(heard().at(-1), `Order ${off.number} from Ziva is not going out any more. Please leave it.`);
-  const anyway = await packed(s, await s.buyer(33));
+  const anyway = await packed(s, await s.buyer(88033));
   await sendOn(s.id, anyway.id, 'on_the_way');
   await tellRiders();
   assert.match(heard().at(-1)!, /can go now/, 'the seller sent it anyway');
@@ -257,7 +258,7 @@ test('a buyer who does not want delivery picks one of the seller’s places, and
   const s = await shop();
   const { run, confirmPayment, sendOn } = await load();
   await run(`insert into pickup_places (shop_id, name, address) values ($1, 'Mile 1 shop', '12 Ikwerre Road'), ($1, 'Garrison', '3 Aba Road')`, [s.id]);
-  const b = await s.buyer(34);
+  const b = await s.buyer(88034);
   const vague = await b.say('43, I will pick it up', { reply: 'All set.', order: s.order('Pickup', { address: 'pickup' }), send_payment: true }, { reply: 'Mile 1 shop or Garrison?' });
   assert.match(vague[0], /- Pickup at Mile 1 shop: free.*It is at Mile 1 shop, 12 Ikwerre Road\n- Pickup at Garrison/);
   assert.match(vague[1], /area must be exactly one of: .*Pickup at Mile 1 shop \| Pickup at Garrison/);
@@ -273,7 +274,7 @@ test('a buyer who does not want delivery picks one of the seller’s places, and
 test('delivery stays inside the seller’s state, and nothing is paid at the door', async () => {
   const s = await shop();
   const { run } = await load();
-  const b = await s.buyer(35);
+  const b = await s.buyer(88035);
   assert.doesNotMatch((await b.say('hi', {}))[0], /We deliver only inside/);
   await run(`update shops set state = 'Lagos' where id = $1`, [s.id]);
   const [p] = await b.say('do you deliver to Kano, pay on delivery', { reply: 'We deliver only inside Lagos.' });
@@ -284,7 +285,7 @@ test('delivery stays inside the seller’s state, and nothing is paid at the doo
 test('a place with no price goes to the seller once, and the buyer gets the answer', async () => {
   const s = await shop();
   const { run, alerts } = await load();
-  const b = await s.buyer(6);
+  const b = await s.buyer(88006);
   await b.say('deliver to Epe', { reply: 'We are getting the delivery price to Epe for you, and we will message you here.', price_for: 'Epe town' });
   await b.say('Epe town o', { reply: 'We will message you here with it.', price_for: 'Epe town' });
   await alerts(s.owner);
@@ -315,7 +316,7 @@ test('the lowest of the rider has to be the owner’s own figure, and never abov
 test('before the rider leaves, the buyer says yes, and the seller hears it', async () => {
   const s = await shop();
   const { alerts } = await load();
-  const b = await s.buyer(7);
+  const b = await s.buyer(88007);
   const o = await packed(s, b);
   assert.equal(b.last().text, `Your order ${o.number} is packed and the rider can come now. Are you at 5 Admiralty Way to receive it?`);
   await alerts(s.owner);
@@ -333,7 +334,7 @@ test('before the rider leaves, the buyer says yes, and the seller hears it', asy
 test('"tomorrow" keeps the order, and is never taken for a yes', async () => {
   const s = await shop();
   const { alerts, savedOf, sendOn, followReady } = await load();
-  const b = await s.buyer(8);
+  const b = await s.buyer(88008);
   const o = await packed(s, b);
   const p = await b.say('ok tomorrow by 4', { reply: 'Great, the rider is on the way.', receive: { order: o.number, now: true, when: '' } }, { reply: 'No problem, we will keep it for you.', receive: { order: o.number, now: false, when: 'tomorrow by 4' } });
   assert.match(p[1], /did not say that they can receive it now/);
@@ -362,7 +363,7 @@ test('"tomorrow" keeps the order, and is never taken for a yes', async () => {
 test('a quiet buyer is asked once more, and then the order is on hold; sending it anyway saves nothing', async () => {
   const s = await shop();
   const { alerts, followReady, savedOf, sendOn } = await load();
-  const b = await s.buyer(9);
+  const b = await s.buyer(88009);
   const o = await packed(s, b);
   const before = b.heard();
   await followReady(TEN());
@@ -383,7 +384,7 @@ test('a quiet buyer is asked once more, and then the order is on hold; sending i
 
 test('a surprise stays one: the buyer is asked, and not about themselves', async () => {
   const s = await shop();
-  const b = await s.buyer(10);
+  const b = await s.buyer(88010);
   const o = await packed(s, b, { receiver: 'Ada', gift: true });
   assert.equal(b.last().text, `Your order ${o.number} is packed and the rider can come now. Is someone at 5 Admiralty Way to receive it?`);
 });
@@ -405,8 +406,8 @@ async function quiet(s: Shop, from: number, hours = 4) {
 test('a buyer who leaves is asked why once, in the day, and never someone who owes us nothing', async () => {
   const s = await shop();
   const { run, askLeavers } = await load();
-  const b = await quiet(s, 11);
-  const [fresh, old, waiting] = [await quiet(s, 12, 1), await quiet(s, 13, 30), await quiet(s, 14)];
+  const b = await quiet(s, 88011);
+  const [fresh, old, waiting] = [await quiet(s, 88012, 1), await quiet(s, 88013, 30), await quiet(s, 88014)];
   await run(`with l as (insert into lessons (shop_id, question) values ($1, 'Real leather?') returning id) insert into lesson_chats select id, $2 from l`, [s.id, waiting.id]);
   const before = [b, fresh, old, waiting].map((x) => x.heard());
   await askLeavers(NIGHT());
@@ -421,9 +422,9 @@ test('each reason gets something done about it, and a sale that comes back is co
   const s = await shop();
   const { run, askLeavers, confirmPayment, savedOf, stopsOf, savedLines } = await load();
   const reason = async (b: Buyer) => (await run<{ reason: string | null }>('select reason from leavers where chat_id = $1', [b.id]))[0].reason;
-  const cost = await quiet(s, 15);
-  const rider = await quiet(s, 16);
-  const trust = await quiet(s, 17);
+  const cost = await quiet(s, 88015);
+  const rider = await quiet(s, 88016);
+  const trust = await quiet(s, 88017);
   await askLeavers(TEN());
 
   const p = await cost.say('the price is too much', { reply: 'We can do ₦18,000 for you.', haggling: [{ id: s.code, price: 18000 }] });
@@ -456,7 +457,7 @@ test('goods count as kept only when a buyer said they had paid, and nothing ever
   const { releaseUnpaid } = await import('../lib/shop-data');
   const over = async (b: Buyer) => { await run(`update orders set hold_until = now() - interval '1 minute' where chat_id = $1 and status = 'waiting'`, [b.id]); await releaseUnpaid(); };
   const buy = async (b: Buyer) => b.say('43 to Yaba', { reply: 'All set.', order: s.order('Yaba'), send_payment: true });
-  const [liar, slow, silent] = [await s.buyer(18), await s.buyer(19), await s.buyer(20)];
+  const [liar, slow, silent] = [await s.buyer(88018), await s.buyer(88019), await s.buyer(88020)];
   for (const b of [liar, slow, silent]) await buy(b);
   await liar.say('I have paid, see the alert', { reply: 'It has not come in yet.' });
   await slow.say('i don pay', { reply: 'E never enter o.' });
@@ -479,7 +480,7 @@ test('the evening report says what was saved, and says nothing when nothing was'
   const { report, lookAtShops, run } = await load();
   const today = async () => report((await lookAtShops(s.owner)).shops, 'today');
   assert.doesNotMatch(await today(), /not wasted|stayed with you|came back/);
-  const b = await s.buyer(21);
+  const b = await s.buyer(88021);
   const o = await packed(s, b);
   await b.say('not now, maybe friday', { reply: 'No problem.', receive: { order: o.number, now: false, when: 'maybe friday' } });
   assert.match(await today(), /₦3,000 in rider trips not wasted: 1 order stayed with you while the buyer was not ready\./);
